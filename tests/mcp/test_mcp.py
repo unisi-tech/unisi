@@ -148,6 +148,22 @@ async def test_a_saved_session_is_resumed_for_the_agent_and_a_page_takes_it_over
 
 # ── a dialog over a page's own message (users.result4message) ────────────────────────────────────────────────────
 
+async def test_a_dialog_of_background_work_opens_in_every_view_and_any_of_them_answers_it(live):
+    session, root, root_sent, view, view_sent = live
+    answers = []
+    dialog = Dialog("Which colour?", lambda d, command: answers.append(command), commands=["Red", "Blue"])
+    await root.dialog(dialog)
+    assert root.active_dialog is dialog and view.active_dialog is dialog
+    assert dialog in root_sent and dialog in view_sent
+    await view.result4message(ReceivedMessage({"path": ["Which colour?"], "event": "changed", "value": "Blue"}))
+    assert answers == ["Blue"] and root.active_dialog is None and view.active_dialog is None
+    await root.dialog(dialog)                   # the client sends a command as a click of its button: [button, dialog]
+    root_sent.clear(), view_sent.clear()
+    await view.result4message(ReceivedMessage({"path": ["Red", "Which colour?"], "event": "changed", "value": None}))
+    assert answers == ["Blue", "Red"] and root.active_dialog is None and view.active_dialog is None
+    assert [getattr(m, "type", None) for m in root_sent] == ["action"]       # closed in the other view too
+
+
 async def test_units_changed_before_a_returned_dialog_go_ahead_of_it(live):
     session, root, root_sent, view, view_sent = live
     result = await root.result4message(ReceivedMessage({"path": ["Ask", "Main"], "event": "changed", "value": None}))

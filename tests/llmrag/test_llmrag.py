@@ -1491,6 +1491,34 @@ class TestPerCallOverrides:
         assert call['messages'][0]['content'] == 'raw'
 
     @run_async
+    async def test_system_message_goes_first_and_into_cache_key(self, fake_llm, tmp_path):
+        Unishare.llm_cache = llmrag.QueryCache(str(tmp_path / 'cache'))
+        fake_llm.responses = ['one', 'two', 'three']
+        assert await llmrag.Qx('scene', system='rules') == 'one'
+        assert fake_llm.calls[0]['messages'] == [{'role': 'system', 'content': 'rules'},
+                                                 {'role': 'user', 'content': 'scene'}]
+        assert await llmrag.Qx('scene', system='rules') == 'one'        # из кэша
+        assert await llmrag.Qx('scene', system='other rules') == 'two'  # другой system — другой ключ
+        assert await llmrag.Qx('scene') == 'three'                       # без system — прежний ключ, без system-сообщения
+        assert len(fake_llm.calls) == 3 and fake_llm.calls[2]['messages'] == [{'role': 'user', 'content': 'scene'}]
+
+    @run_async
+    async def test_cache_fallback_reuses_a_replaced_models_answer(self, fake_llm, tmp_path):
+        Unishare.llm_cache = llmrag.QueryCache(str(tmp_path / 'cache'))
+        fake_llm.responses = ['old', 'new']
+        assert await llmrag.Qx('check', model='old-model', reasoning='medium') == 'old'
+        Unishare.llm_cache_fallback = ['other', 'old-model']
+        try:
+            # тот же запрос новой модели — ответ прежней из кэша, без вызова; другая effort — свой ключ
+            assert await llmrag.Qx('check', model='provider/new-model', reasoning='medium') == 'old' and len(fake_llm.calls) == 1
+            assert await llmrag.Qx('check', model='new-model', reasoning='high') == 'new' and len(fake_llm.calls) == 2
+            fake_llm.responses = ['fresh']
+            assert await llmrag.Qx('other check', model='new-model', reasoning='medium') == 'fresh'   # новый запрос — новой модели
+            assert await llmrag.Qx('other check', model='new-model', reasoning='medium') == 'fresh' and len(fake_llm.calls) == 3
+        finally:
+            Unishare.llm_cache_fallback = []
+
+    @run_async
     async def test_model_and_reasoning_are_not_format_vars(self, fake_llm):
         await llmrag.Q('Use {model} here', model='m2', other='x')
         assert fake_llm.calls[0]['model'] == 'm2'

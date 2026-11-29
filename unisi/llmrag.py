@@ -775,6 +775,7 @@ async def _call_llm(
     *,
     model: str | None = None,
     extra_body: Any = _REASONING_UNSET,
+    system: str | None = None,
 ) -> str:
     """
     Invokes the LLM via AsyncOpenAI (OpenAI-compatible endpoint).
@@ -812,6 +813,8 @@ async def _call_llm(
     _resolve_llm. Omitted -> the config-level Unishare.llm_model /
     Unishare.llm_extra_body (behaviour before per-call overrides existed).
 
+    system: optional system message sent before the user message (see Q()).
+
     images: optional, see Q()'s `images` parameter for the accepted forms.
     Turned into extra `image_url` content parts on the same user message
     via _build_message_content — the message stays plain text (unchanged
@@ -830,7 +833,8 @@ async def _call_llm(
     schema = python_type_to_json_schema_dict(type_value)
     kwargs: dict = dict(
         model=model,
-        messages=[{'role': 'user', 'content': _build_message_content(prompt, images)}],
+        messages=([{'role': 'system', 'content': system}] if system else [])
+                 + [{'role': 'user', 'content': _build_message_content(prompt, images)}],
     )
     if 'temperature' not in blocked:
         kwargs['temperature'] = getattr(Unishare, 'llm_temperature', 0.0)
@@ -940,6 +944,7 @@ async def Q(
     *,
     model: str | None = None,
     reasoning: Any = None,
+    system: str | None = None,
     **format_vars,
 ) -> Any:
     """
@@ -983,6 +988,12 @@ async def Q(
                      False or '' -> no reasoning parameter is sent at all.
                      Note: `model` and `reasoning` are therefore NOT available
                      as {model}/{reasoning} placeholders in str_prompt.
+        system:      optional system message (keyword-only), sent as-is
+                     before the prompt — e.g. long rules shared by many calls,
+                     which providers with prompt caching (Claude) then read
+                     from their cache. None (default) sends no system message
+                     and keeps the request and cache key unchanged. Not a
+                     {system} placeholder either.
         **format_vars:
                      named variables for substitution into str_prompt.
                      Unlike the original, ONLY explicitly passed values;
@@ -1022,7 +1033,7 @@ async def Q(
         model. The model is keyed WITHOUT its provider prefix ('openai/gpt-x'
         through OpenRouter and 'gpt-x' through a direct endpoint are the same
         model): switching the endpoint in config.py keeps the cache.
-        `images` are folded in only when actually passed.
+        `images` and `system` are folded in only when actually passed.
     """
     identity = format_vars.pop('identity', _DEFAULT_IDENTITY)
 
@@ -1039,14 +1050,20 @@ async def Q(
     eff_model, eff_reasoning, eff_extra = _resolve_llm(model, reasoning)
 
     cache: QueryCache | None = Unishare.llm_cache
-    cache_key = f'{_type_key(type_value)}:{final_prompt}:llm:{eff_model.rsplit("/", 1)[-1]}:{eff_reasoning or "-"}'
-    if images:
-        # Appended rather than always-present, so a call with no images
-        # keeps the exact cache key it always had — see the Note above.
-        cache_key = f'{cache_key}:img:{_images_cache_key(images)}'
+    # Images and system are appended rather than always-present, so a call
+    # without them keeps the exact cache key it always had — see the Note above.
+    tail = (f':img:{_images_cache_key(images)}' if images else '') + (f':sys:{system}' if system else '')
+    key_for = lambda m: f'{_type_key(type_value)}:{final_prompt}:llm:{m.rsplit("/", 1)[-1]}:{eff_reasoning or "-"}{tail}'
+    cache_key = key_for(eff_model)
 
     if cache is not None:
-        if (cached := cache.get(cache_key)) is not None:
+        # The same request answered by a model this one replaced (config.llm_cache_fallback),
+        # with the same reasoning effort: reused, not re-asked — a model switch would
+        # otherwise re-ask every check an app repeats on each run and get other answers.
+        # Read only: the answer is not copied under this model's key.
+        keys = [cache_key, *map(key_for, getattr(Unishare, 'llm_cache_fallback', None) or ())]
+        cached = next((c for key in keys if (c := cache.get(key)) is not None), None)
+        if cached is not None:
             try:
                 # Normal path: this content already passed _parse_response
                 # when it was written (see below), so this is just re-parsing
@@ -1064,7 +1081,7 @@ async def Q(
                 pass
 
     content = await _call_llm(final_prompt, type_value, images=images,
-                              model=eff_model, extra_body=eff_extra)
+                              model=eff_model, extra_body=eff_extra, system=system)
     result = _parse_response(content, type_value)  # raises on malformed — never reaches cache.set below
 
     if cache is not None:
@@ -1080,18 +1097,19 @@ async def Qx(
     *,
     model: str | None = None,
     reasoning: Any = None,
+    system: str | None = None,
 ) -> Any:
     """
-    Calls the LLM without any formatting or system prompt.
+    Calls the LLM without any formatting or identity prefix.
     Useful for raw queries where the prompt is already fully formed.
 
     images: same optional image(s) Q() accepts — see its docstring for the
         full list of accepted forms (URL, data URI, local file path, raw
         bytes, or a manual dict). None (default) sends no image.
-    model / reasoning: optional per-call overrides, same as Q().
+    model / reasoning / system: optional, same as Q().
     """
     return await Q(str_prompt, type_value, format=False, extend=False, images=images,
-                   model=model, reasoning=reasoning)
+                   model=model, reasoning=reasoning, system=system)
 
 
 # ---------------------------------------------------------------------------
@@ -1248,6 +1266,9 @@ def setup_llmrag() -> None:
     if hasattr(config, 'llm_cache'):
         ttl: int | None = getattr(config, 'llm_cache_ttl', None)
         Unishare.llm_cache = QueryCache(config.llm_cache, ttl=ttl)
+    # Models whose cached answers stand in for the configured one on the same
+    # request (see Q's cache lookup): switching models keeps what was computed.
+    Unishare.llm_cache_fallback = list(getattr(config, 'llm_cache_fallback', None) or [])
 
 
 # ---------------------------------------------------------------------------

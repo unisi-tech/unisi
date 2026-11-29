@@ -199,6 +199,14 @@ class User(ModulesMixin, UserPersistMixin):
             if notify_monitor:
                 await notify_monitor('e', self.session, self.last_message)
 
+    async def dialog(self, dialog):
+        """Open dialog from background work, not as the answer to a request: in every view of the session, like the
+        progress window -- a command in any of them runs its callback and closes it in the others (result4message)."""
+        views = self.reflections or [self]
+        for view in views:
+            view.active_dialog = dialog
+        await asyncio.gather(*(view.send(dialog, persist = False) for view in views))
+
     def progress_message(self):
         """The message that shows the progress window open on the clients of the session, or
         None: for a client that comes to the session while it is open (one more view of a
@@ -282,7 +290,9 @@ class User(ModulesMixin, UserPersistMixin):
         self.handling(message)
         if dialog := self.active_dialog:
             if len(message.path) == 1: #dialog command button is pressed
-                self.active_dialog = None
+                for view in self.reflections or [self]:     # a dialog of background work is open in each (User.dialog)
+                    if view.active_dialog is dialog:
+                        view.active_dialog = None
                 if self.reflections and not getattr(dialog, 'private', False):
                     # persist=False: this notice fires before dialog.changed (the
                     # actual callback) has run at all -- see prepare_result's docstring.

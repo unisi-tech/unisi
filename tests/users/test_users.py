@@ -42,6 +42,7 @@ class FakeReflectionUser:
     """
     def __init__(self, screen_module=None):
         self.screen_module = screen_module
+        self.active_dialog = None
         self.sent = []
 
     async def send(self, message):

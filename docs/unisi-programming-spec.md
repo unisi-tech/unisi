@@ -48,6 +48,7 @@ Supported keys (from defaults in `unisi/utils.py`):
 | `debug` | bool | `False` | Debug flag read by the runtime |
 | `llm` | tuple/list/None | `None` | LLM provider config |
 | `llm_cache` | str (optional) | unset | Directory enabling a persistent disk cache for `Q()`/`Qx()` results; keyed by prompt, expected type, effective model and reasoning effort (§15.2) |
+| `llm_cache_fallback` | list[str] (optional) | unset | Models whose cached answer to the same request (same prompt, type, reasoning effort) stands in for the configured model's on a cache miss — a model switch keeps what was computed (§15.2) |
 | `llm_cache_ttl` | int/None | `None` | Cache entry lifetime in seconds; `None` = never expires (no size limit: entries are never evicted) |
 | `temperature` | float | `0.0` | LLM sampling temperature |
 | `strict_schema` | bool | `True` | Whether structured `Q()` calls request strict JSON-Schema enforcement |
@@ -355,6 +356,11 @@ message of their own: the client shows a dialog without applying updates.
 One dialog is open at a time: a handler returning a `Dialog` while another is open (e.g. the button
 that opens it clicked twice) replaces it on the server (`user.active_dialog`) and in the client, which
 hides the previous one without reporting it.
+
+Background work (an `asyncio` task, not the answer to a request) opens a dialog with `await user.dialog(Dialog(...))`:
+like the progress window, it is the session's -- every view of a shared session shows it, a command in any of
+them runs the callback and closes it in the others. The task waits for the answer itself (e.g. on a future the
+callback resolves); Esc gives the callback `None`.
 
 ## 11. Unit Catalog (Practical API)
 
@@ -902,7 +908,7 @@ table = Table("Persons", llm={"Date of birth": "Name", "Occupation": True}, ...)
 
 ### 15.2 Explicit queries
 
-`Q(prompt, type_value=..., images=None, *, model=None, reasoning=None, **format_vars)` returns an awaitable with typed JSON validation.
+`Q(prompt, type_value=..., images=None, *, model=None, reasoning=None, system=None, **format_vars)` returns an awaitable with typed JSON validation.
 
 ```python
 country_info = await Q(
@@ -911,7 +917,7 @@ country_info = await Q(
 )
 ```
 
-`Qx(prompt, type_value=str, images=None, *, model=None, reasoning=None)` is raw/non-extended prompt mode.
+`Qx(prompt, type_value=str, images=None, *, model=None, reasoning=None, system=None)` is raw/non-extended prompt mode.
 
 `images` (optional, on both `Q` and `Qx`) attaches one or more images to the query for vision-capable models — a single value or a `list`; `None` by default, which sends no image and leaves the request/cache key identical to a call made without this parameter at all. Each image is one of:
 - `'http://...'` / `'https://...'` — passed straight through as a remote URL
@@ -942,9 +948,15 @@ tags  = await Qx(prompt, reasoning='low')
 facts = await Q(prompt, dict(name=str), model='openai/gpt-6-luna-mini', reasoning='high')
 ```
 
-`model` and `reasoning` are parameters, so they are not available as `{model}` / `{reasoning}` prompt placeholders. Per-model incompatibility learning (a model rejecting `temperature` or strict JSON-Schema mode is remembered and retried without it) applies to the overridden model just as to the configured one.
+**System message** (optional, keyword-only, on both `Q` and `Qx`): `system=str` is sent as a `system` message before the prompt — long rules shared by many calls go there, and providers with prompt caching (Claude) read them from their cache on every later call. `None` (default) sends no system message and leaves the request and the cache key exactly as before; given, it is part of the cache key.
 
-**Cache key.** With `config.llm_cache` set, an entry is keyed by the expected type, the final prompt, the *effective* model and the *effective* reasoning effort (plus the images, when passed). A different model or effort — whether from a per-call override or from editing `config.py` — is therefore a cache miss and never replays another configuration's answer. Entries written by unisi < 0.7.13 (whose key had no model/reasoning) are not hit any more: a one-time re-query. The model is keyed without its provider prefix: `openai/gpt-x` through OpenRouter and `gpt-x` through a direct endpoint share entries, so switching the endpoint in `config.py` keeps the cache.
+```python
+block = await Qx(scene_data, system=rules)
+```
+
+`model`, `reasoning` and `system` are parameters, so they are not available as `{model}` / `{reasoning}` / `{system}` prompt placeholders. Per-model incompatibility learning (a model rejecting `temperature` or strict JSON-Schema mode is remembered and retried without it) applies to the overridden model just as to the configured one.
+
+**Cache key.** With `config.llm_cache` set, an entry is keyed by the expected type, the final prompt, the *effective* model and the *effective* reasoning effort (plus the images and the system message, when passed). A different model or effort — whether from a per-call override or from editing `config.py` — is therefore a cache miss and never replays another configuration's answer. Entries written by unisi < 0.7.13 (whose key had no model/reasoning) are not hit any more: a one-time re-query. The model is keyed without its provider prefix: `openai/gpt-x` through OpenRouter and `gpt-x` through a direct endpoint share entries, so switching the endpoint in `config.py` keeps the cache. **Switching models** keeps it too with `config.llm_cache_fallback = ['old-model', ...]`: on a miss for the effective model, the same request (prompt, type, reasoning effort, images, system) answered by one of these models is returned, in list order, without a call; it is not copied under the new model's key. An app that repeats checks on every run (and relies on the cache for stable answers) thus gets the old answers for old requests, and only new requests reach the new model.
 
 **Endpoint check.** `await llm_unavailable(timeout=10) -> str | None` (exported by `unisi`): None when the endpoint of `config.llm` answers `GET <base_url>/models` on the same client `Q` uses — one request, no retries; otherwise the reason for a user message (refused connection, timeout, HTTP error such as a wrong key, `'LLM is not configured (config.llm)'` before `setup_llmrag`). Opt-in: UNISI never calls it; an app calls it before a long job.
 

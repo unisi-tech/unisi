@@ -138,6 +138,7 @@ several of these.
 | `image` | `"icons/favicon-32x32.png"` | App icon |
 | `llm` | `None` | LLM provider config — see §8 |
 | `llm_cache` | unset | Directory path — enables a persistent disk cache for `Q()`/`Qx()` |
+| `llm_cache_fallback` | unset | Models whose cached answer to the same request stands in on a miss — a model switch keeps what was computed (read only) |
 | `llm_cache_ttl` | `None` | Cache entry lifetime in seconds; `None` = never expires (no size limit: diskcache's default 1 GiB eviction is off) |
 | `temperature` | `0.0` | LLM sampling temperature |
 | `strict_schema` | `True` | Whether structured `Q()` calls request strict JSON-Schema enforcement (auto-falls back per-model if a provider rejects it) |
@@ -316,7 +317,11 @@ on_command=fn)` — `fn(name)` runs on a click (a normal handler: may be async,
 may return Info/Warning). The client keeps such a window open across other
 responses, so the job **must** end with `await user.progress(None)` (in a
 `finally`). Each progress call replaces the buttons: a progress without
-`commands` removes them and drops `on_command`.
+`commands` removes them and drops `on_command`. A question from such a job —
+`await user.dialog(Dialog(...))` (spec §10): open in every view of the session,
+the callback runs on a command in any of them (Esc — `None`); the job awaits a
+future the callback resolves. A `Dialog` merely *sent* from a task has no
+`active_dialog`, and its buttons do nothing.
 
 ### CPU-bound / blocking work — do not call it inline
 
@@ -390,9 +395,9 @@ text   = await Qx("Free-form prompt, sent exactly as written")
 
 ```python
 Q(str_prompt, type_value=str, blank=True, extend=True, format=True,
-  images=None, *, model=None, reasoning=None, **format_vars) -> Any
+  images=None, *, model=None, reasoning=None, system=None, **format_vars) -> Any
 Qx(str_prompt, type_value=str, images=None, *,
-   model=None, reasoning=None) -> Any                  # == Q(..., extend=False, format=False)
+   model=None, reasoning=None, system=None) -> Any     # == Q(..., extend=False, format=False)
 ```
 
 - `type_value` — expected type (`str`, `int`, `list[str]`, `dict(...)`,
@@ -420,8 +425,12 @@ Qx(str_prompt, type_value=str, images=None, *,
   `None` (default) → `config.reasoning`; a string (`'low'`, `'medium'`,
   `'high'`, `'none'`, ...) → sent as `extra_body.reasoning`; `False`/`''` →
   the parameter isn't sent at all, even if `config.reasoning` is set.
-- `model` / `reasoning` are parameters, so `{model}` / `{reasoning}` can't be
-  used as prompt placeholders — rename such placeholders.
+- `system` (keyword-only, both `Q` and `Qx`) — a system message sent before
+  the prompt: long rules shared by many calls go there, and Claude reads them
+  from its prompt cache on later calls. `None` (default) — no system message,
+  request and cache key unchanged; given — part of the cache key.
+- `model` / `reasoning` / `system` are parameters, so `{model}` / `{reasoning}` /
+  `{system}` can't be used as prompt placeholders — rename such placeholders.
 
 ```python
 tags  = await Qx(prompt, reasoning='low')                 # bulk step, cheaper

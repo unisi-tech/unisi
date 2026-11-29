@@ -722,6 +722,7 @@ class TestDialog:
 
         class FakeUser:
             active_dialog = 'was-open'
+            reflections = None                  # not a shared session
 
             async def send(self, message, persist=True):
                 sent.append((message, persist))
