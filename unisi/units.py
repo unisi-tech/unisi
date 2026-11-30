@@ -352,3 +352,26 @@ class HTML(Unit):
     def __init__(self,name, *args, **kwargs):
         super().__init__(name, *args, **kwargs)        
         self.type = 'html' 
+
+class Chat(Unit):
+    '''A conversation. value -- its messages, each a dict: text (Markdown, HTML in it too: colours, pictures),
+    sent (True: the user's own, on the right), note (True: a side line, small and without a bubble), name, stamp,
+    options (answers the user can press). What the user sends -- typed or dictated text, files dropped on the chat,
+    pasted or picked (uploaded into upload_dir: their paths), a pressed option -- comes to `changed` as
+    {'text': str, 'files': [path]}; with no handler it becomes his message.'''
+    def __init__(self, name, value = None, changed = None, **kwargs):
+        super().__init__(name, [] if value is None else value, changed or Chat.said, **kwargs)
+        self.type = 'chat'
+
+    def post(self, text, **fields) -> dict:
+        """A message at the end of the conversation (fields as above)."""
+        message = {'text': text, **fields}
+        self.value.append(message)              # through ChangedProxy: the chat is marked changed
+        return message
+
+    def said(self, message):
+        """The user's message as it is: his text and the files -- a picture shown, any other file a link to it."""
+        files = [f"{'!' if f.lower().endswith(IMAGES) else ''}[{f.rpartition('/')[2]}](/{f})" for f in message.get('files') or []]
+        self.post('\n\n'.join([message.get('text') or '', *files]).strip(), sent = True)
+
+IMAGES = ('.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg')

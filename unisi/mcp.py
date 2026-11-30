@@ -109,12 +109,14 @@ ACTING = (ui_set, ui_push, ui_dialog)      # their answer is a handler's: it goe
 
 def brief(unit) -> dict:
     """A unit at a glance: name, type and value -- a long text by its size, a table by its headers, row count and
-    selection, a block or a dialog by its units."""
+    selection, a chat by its message count, a block or a dialog by its units."""
     d = {'name': unit.name, 'type': unit.type}
     if unit.type in ('block', 'dialog'):
         d['units'] = [brief(u) for u in flatten(unit.value) if hasattr(u, 'type')]
     elif unit.type == 'table':
         d.update(headers = getattr(unit, 'headers', None), rows = len(getattr(unit, 'rows', None) or []), value = unit.value)
+    elif unit.type == 'chat':
+        d['messages'] = len(unit.value or [])
     elif isinstance(v := getattr(unit, 'value', None), str) and len(v) > LONG:
         d['chars'] = len(v)
     elif v is not None and v != '':

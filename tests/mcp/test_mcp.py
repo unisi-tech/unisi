@@ -87,6 +87,9 @@ async def test_ui_view_and_ui_get(rpc, live):
     assert view["screen"] == "Agent" and main["name"] == "Main"
     assert {"name": "Rows", "type": "table", "headers": ["n"], "rows": 2, "value": None} in main["units"]
     assert json.loads(text(await call(rpc, session, "ui_get", unit="Rows")))["rows"] == [[1], [2]]
+    assert {"name": "Talk", "type": "chat", "messages": 1} in main["units"]           # a chat by its message count
+    await call(rpc, session, "ui_set", unit="Talk", value={"text": "привет", "files": []})     # said as the person
+    assert json.loads(text(await call(rpc, session, "ui_get", unit="Talk")))["value"][-1] == {"text": "привет", "sent": True}
     other = json.loads(text(await call(rpc, session, "ui_view", screen="Plain")))      # without moving the page there
     assert other["blocks"][0]["units"] == [{"name": "Field", "type": "string", "value": "x"}]
     assert live[1].screen_module.screen.name == "Agent"

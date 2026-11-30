@@ -388,6 +388,22 @@ Every unit below, and every `Block`, also accepts a `tooltip` kwarg — a hint f
 - `Select(name, value?, options=[])`
 - `Tree(name, value?, options=dict|list)`
 - `HTML(name, html_string, changed?, scale?, edit?)`
+- `Chat(name, messages?, changed?, mic?, placeholder?, scale?)` — a conversation (a person and an agent, an LLM, other people). `value` is
+  the list of its messages, each a dict: `text` — Markdown as GitHub shows it (headings, lists, tables, code; HTML in it too, so
+  colours and sizes of letters), `sent` — `True` for the user's own (on the right, in the accent colour), `note` — `True` for a
+  side line (small, without a bubble: what the other side is doing), `name`, `stamp`, `options` — answers the user can press.
+  A picture of the Markdown (`![](/web/a.jpg)`) is shown as a picture that opens itself in a new tab, a link opens in a new tab.
+  `chat.post(text, **fields)` adds a message at the end and returns it. At the bottom is the input of the user: Enter sends,
+  Shift+Enter is a new line, `mic=True` a microphone (as at `TextArea`), files are dropped on the chat, pasted or picked by
+  the clip button — each is uploaded at once (the `POST /` of the uploaders, under a unique name: `<ms>-<n>-<name>` in
+  `upload_dir`) and goes with the message. What is sent comes to `changed` as `{'text': str, 'files': [path]}` (an option
+  pressed is its text, no files); with no handler it is added as the user's message (a picture shown, another file a link).
+  Text dropped on the chat goes into the input. The client keeps the list at the newest message unless the user has
+  scrolled up, and does not redraw the chat on an update (what is typed and the files to send stay). Beside the name,
+  two buttons go to the user's own previous and next message (from what is seen at the top of the list; the one reached
+  flashes), and with `scale` (a number, the starting one) a slider scales the messages 0.5–3× (CSS `zoom`, as at `HTML`):
+  the user's value is kept in the browser (Quasar LocalStorage, key `chat-scale:<block>/<name>`), the server is not told. The agent API (§23)
+  shows a chat by its message count; `ui_set` with `{'text': ..., 'files': []}` says something as the user.
 - `Image(name_or_url, value=False, handler=None, label="", width=300, ...)` — a click toggles `value` (selection checkmark); a right click or a click on the `label` caption opens an enlarged view in the client
 - `Video(name, value = { "position": float, "play": bool, "volume": Number},
      changed?, fragments=[{url: str, start: float, end: float}])` — the client reports
@@ -454,6 +470,7 @@ shows it so:
 | `Block` | its name, or its icon | after 0.5 s | above the name |
 | `Table`, `Tree`, `Select(type='list')`, `TextArea` | the name | after 0.5 s | above the name |
 | `Edit`, `Text`, `Select` (a drop-down, radio buttons), `Switch`, `Range`, `Image`, `Video`, `Sound`, `Chart`, `Graph`, `HTML`, `UploadButton`, `CameraButton` | the element | after 0.5 s | below the element, above it where there is no room below |
+| `Chat` | — | — | no hint: the pointer is on messages that are read |
 
 A collapsed block (§6.1) has no name to rest on, only a strip or a bar: its `tooltip` is the first line of the "Expand"
 hint of the strip or the bar, which comes after 0.4 s, as it always did.
@@ -1013,6 +1030,12 @@ Resolution order for any request path, inside `static_serve`:
 Steps 1–3 all apply the same traversal protection as the original webpath lookup (`resolve_in_root`): the resolved path must stay inside whichever root is being checked.
 
 **Why the step-3 fallback exists.** The bundled client's production build hardcodes its webpack `publicPath` as `"/"` and references its own entry scripts with root-relative paths (`/js/<hash>.js`), not paths relative to wherever its HTML was actually served from. A `<base>` tag doesn't change that — it only affects relative URLs, not ones that already start with `/`. So even while the bundled client's `index.html` is being viewed through `/default`, the browser still requests its JS/CSS/icons from unprefixed root paths like `/js/<hash>.js`. Without step 3, those requests would 404 against a custom client's own root instead of resolving, and `/default` would render as an unstyled, non-functional shell whenever a different `web_client` is active. Step 3 is what keeps `/default` genuinely usable in that case; as a side effect it also lets a custom client omit files (favicon, fonts, ...) it's happy to inherit from the bundled one.
+
+**A restarted server with a new client build.** The client's `index.html` goes out with `Cache-Control: no-cache`, its
+scripts by hashed names. A page left open while the server was restarted shows **Reconnect**; the bundled client then asks
+the server for `index.html` first and, when it names other scripts than the page runs, reloads the page instead of
+reconnecting it — otherwise the old code would go on (a unit of a type it does not know, a new `Chat` say, drawn as a
+button).
 
 **Startup validation.** `start()` calls `warn_if_web_client_misconfigured()`, which prints a warning (not a hard failure) if `config.web_client` is set but has no `index.html` at its root. A misconfigured `web_client` degrades gracefully rather than breaking the app: every lookup against it simply misses, so `/` ends up served entirely by the bundled client via the step-3 fallback until the path is fixed.
 

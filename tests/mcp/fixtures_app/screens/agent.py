@@ -7,6 +7,7 @@ note = Edit("Note", "")
 count = Edit("Count", 0)
 log = TextArea("Log", "")
 rows = Table("Rows", None, headers = ["n"], rows = [[1], [2]])
+talk = Chat("Talk", [{"text": "hi"}])
 
 
 def bump(_, __):
@@ -40,4 +41,4 @@ def boom():
 
 
 tools = [note_text, set_note, boom]
-blocks = [Block("Main", note, count, log, rows, Button("Bump", bump), Button("Ask", ask))]
+blocks = [Block("Main", note, count, log, rows, talk, Button("Bump", bump), Button("Ask", ask))]

@@ -39,7 +39,7 @@ import pytest
 from unisi.units import (
     ChangedProxy, Unit, smart_complete,
     Edit, Text, Range, ContentScaler, Button, CameraButton, UploadButton,
-    Image, Video, Sound, Chart, Switch, Select, Tree, TextArea, HTML,
+    Image, Video, Sound, Chart, Switch, Select, Tree, TextArea, HTML, Chat,
 )
 
 
@@ -979,3 +979,27 @@ class TestHTML:
         h = HTML('content', '<b>hi</b>')
         assert h.type == 'html'
         assert h.value == '<b>hi</b>'
+
+
+class TestChat:
+    def test_defaults_and_own_list(self):
+        a, b = Chat('Talk'), Chat('Other')
+        assert a.type == 'chat' and a.value == [] and a.value is not b.value
+
+    def test_post_adds_a_message_at_the_end(self):
+        c = Chat('Talk', [{'text': 'hi'}])
+        m = c.post('**done**', name = 'Agent', options = ['Yes', 'No'])
+        assert c.value == [{'text': 'hi'}, {'text': '**done**', 'name': 'Agent', 'options': ['Yes', 'No']}] and c.value[-1] == m
+
+    def test_without_a_handler_what_the_user_sends_is_his_message(self):
+        c = Chat('Talk')
+        c.changed(c, {'text': 'look', 'files': ['web/1-a.PNG', 'web/2-notes.txt']})
+        assert c.value == [{'text': 'look\n\n![1-a.PNG](/web/1-a.PNG)\n\n[2-notes.txt](/web/2-notes.txt)', 'sent': True}]
+        c.changed(c, {'text': '', 'files': ['web/3-b.jpg']})          # a file alone
+        assert c.value[-1] == {'text': '![3-b.jpg](/web/3-b.jpg)', 'sent': True}
+
+    def test_a_handler_given_gets_the_message(self):
+        got = []
+        c = Chat('Talk', None, lambda unit, message: got.append(message))
+        c.changed(c, {'text': 'x', 'files': []})
+        assert got == [{'text': 'x', 'files': []}] and c.value == []
