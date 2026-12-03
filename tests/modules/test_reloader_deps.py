@@ -68,6 +68,24 @@ def test_transitive_dependents_are_unloaded(app):
     assert user.screens == [current, calm]          # side screen evicted, current reloaded by caller
 
 
+def test_a_changed_block_unloads_the_blocks_importing_it(app):
+    """The blocks importing a changed block are unloaded with it: the old block, bound by their
+    `import blocks.x as x`, kept running after the code change (vidcreator: blocks.editor kept the
+    old blocks.pipeline)."""
+    tmp, shared = app
+    pipeline = module(tmp, "blocks.pipeline", "x = 1\n")
+    editor = module(tmp, "blocks.editor", "import blocks.pipeline as pl\n")
+    lone = module(tmp, "blocks.lone", "x = 1\n")
+    current = module(tmp, "editor", "import blocks.editor as ed\n")
+    side = module(tmp, "side", "from blocks.editor import tools\n")
+    calm = module(tmp, "calm", "from blocks.lone import x\n")
+    user = FakeUser({"blocks.pipeline": pipeline, "blocks.editor": editor, "blocks.lone": lone}, [current, side, calm], current)
+
+    assert reloader.drop_dependents(user, "blocks.pipeline") is True
+    assert sorted(user.dropped) == ["blocks.editor", "blocks.pipeline"] and list(user.modules) == ["blocks.lone"]
+    assert user.screens == [current, calm]
+
+
 def test_unloaded_or_unrelated_module_changes_nothing(app):
     tmp, shared = app
     shared("lib_y", "x = 1\n")

@@ -46,15 +46,16 @@ def imports(path, names):
 
 
 def drop_dependents(user, changed):
-    """An app module outside screens/blocks changed: unload it and everything that imports it,
-    transitively -- shared modules, the user's private blocks, other loaded screens -- so the
-    next import executes the new code (a module bound by `import x` / `from x import f` keeps
-    the old objects otherwise). Returns True if the current screen depends on it and must be
-    reloaded. A module nobody has loaded (a test, a script) and config are ignored."""
+    """An app module outside screens changed -- a shared one or a private block of the user: unload
+    it and everything that imports it, transitively -- shared modules, the user's private blocks,
+    other loaded screens -- so the next import executes the new code (a module bound by `import x`
+    / `from x import f` keeps the old objects otherwise: a block importing a changed block ran its
+    old code). Returns True if the current screen depends on it and must be reloaded. A module
+    nobody has loaded (a test, a script) and config are ignored."""
     app = app_dir + divpath
     shared = {n: m.__file__ for n, m in list(sys.modules.items())
               if n != 'config' and (getattr(m, '__file__', None) or '').startswith(app)}
-    if changed not in shared:
+    if changed not in shared and changed not in user.modules:
         return False
     candidates = {**shared, **{n: m.__file__ for n, m in user.modules.items()}}
     stale, todo = {changed}, [changed]
@@ -212,22 +213,13 @@ else:
 
                 if dir in [screens_dir, blocks_dir]:
                     if dir == blocks_dir:
-                        user._drop_private_module(f'{blocks_dir}.{name[:-3]}')
+                        #unload the block, the blocks importing it and every other loaded screen
+                        #importing any of them: they get the fresh block the next time they're
+                        #requested instead of keeping the old one
+                        drop_dependents(user, f'{blocks_dir}.{name[:-3]}')
                         #a block is a dependency of the current screen: force reload
                         #even though the screen file itself did not change
                         changed_dependency = True
-
-                        #evict every other already-loaded screen that imports this
-                        #block, so it gets recompiled with the fresh block the next
-                        #time it's requested, instead of staying stale in user.screens
-                        block_pattern = re.escape(f'{blocks_dir}.{name[:-3]}')
-                        for s in list(user.screens):
-                            if s is user.screen_module:
-                                continue
-                            with open(s.__file__, "r") as sfile:
-                                s_content = sfile.read()
-                            if re.search(f"((import|from)[ \t]*{block_pattern}[ \t\n]*)", s_content):
-                                user.screens.remove(s)
 
                     if busy:
                         global request_file, request_dependency_changed
