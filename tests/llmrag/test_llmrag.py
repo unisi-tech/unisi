@@ -958,6 +958,27 @@ class TestCallLLM:
         assert seen == ['FakeConnectionError'] and len(fake_llm.calls) == 3
 
     @run_async
+    async def test_stand_in_answers_while_the_model_is_out(self, fake_llm, tmp_path):
+        Unishare.llm_cache = llmrag.QueryCache(str(tmp_path / 'cache'))
+        fake_llm.responses = ['before', '-', '-', '-', 'stand-in', 'model']
+        assert await llmrag.Qx('check', model='spare') == 'before'
+        Unishare.llm_fallback = {'main': 'spare'}
+        hooked = []
+
+        async def wait(exc, retry):
+            hooked.append(exc.code)
+            return await retry()
+
+        Unishare.llm_limit = wait
+        fake_llm.errors = {1: FakeRateLimitError(), 2: FakeConnectionError(), 3: FakeRateLimitError()}
+        # лимит модели — ответ её замены на тот же запрос из кэша, без хука и без вызова замены
+        assert await llmrag.Qx('check', model='main') == 'before' and len(fake_llm.calls) == 2 and not hooked
+        # нет связи — спрошена замена; её лимит — хук, как у любой модели; ответ — в кэш под её именем
+        assert await llmrag.Qx('new check', model='main') == 'stand-in'
+        assert [c['model'] for c in fake_llm.calls[2:]] == ['main', 'spare', 'spare'] and hooked == ['usage_limit_reached']
+        assert await llmrag.Qx('new check', model='main') == 'model' and fake_llm.calls[5]['model'] == 'main'
+
+    @run_async
     async def test_rate_limit_hook_raise_is_the_call_error(self, fake_llm):
         fake_llm.errors = {0: FakeRateLimitError('rate_limit_exceeded')}
 
@@ -1238,6 +1259,15 @@ class TestSetupLlmrag:
         llmrag._acompletion = None
         llmrag.setup_llmrag()
         assert llmrag._acompletion is None
+
+    def test_fallback_stand_in_is_not_replaced(self, fake_config):
+        fake_config.llm = ['host', 'http://localhost:11434/v1']
+        fake_config.llm_fallback = {'a': 'b'}
+        llmrag.setup_llmrag()
+        assert Unishare.llm_fallback == {'a': 'b'}
+        fake_config.llm_fallback = {'a': 'b', 'b': 'c'}
+        with pytest.raises(ValueError, match=r"stand-in of its own: \['b'\]"):
+            llmrag.setup_llmrag()
 
     def test_host_two_element_form(self, fake_config, monkeypatch):
         monkeypatch.delenv('SOME_ENV', raising=False)

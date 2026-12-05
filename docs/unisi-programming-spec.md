@@ -49,6 +49,7 @@ Supported keys (from defaults in `unisi/utils.py`):
 | `llm` | tuple/list/None | `None` | LLM provider config |
 | `llm_cache` | str (optional) | unset | Directory enabling a persistent disk cache for `Q()`/`Qx()` results; keyed by prompt, expected type, effective model and reasoning effort (§15.2) |
 | `llm_cache_fallback` | list[str] (optional) | unset | Models whose cached answer to the same request (same prompt, type, reasoning effort) stands in for the configured model's on a cache miss — a model switch keeps what was computed (§15.2) |
+| `llm_fallback` | dict[str, str] (optional) | unset | `{model: stand-in}`: while the endpoint can't serve the model (429, no connection), `Q()` hands the request to the stand-in, cached under its name; a stand-in has no stand-in of its own (§15.2) |
 | `llm_cache_ttl` | int/None | `None` | Cache entry lifetime in seconds; `None` = never expires (no size limit: entries are never evicted) |
 | `temperature` | float | `0.0` | LLM sampling temperature |
 | `strict_schema` | bool | `True` | Whether structured `Q()` calls request strict JSON-Schema enforcement |
@@ -305,6 +306,10 @@ Common helper methods:
   progress window (names, as in `Dialog`); a click calls `fn(name)` (path `[name, 'progress']` on the wire).
   A window with commands reports background work (an `asyncio` task started by a handler), so the client
   keeps it open across other responses until `progress(None)` or a progress without commands.
+  Such work keeps its session after the last page of it is gone (`User.forget`): with `config.share` a page
+  that comes joins the user of the work as one more view -- the window and its commands --, not a new user
+  that knows nothing of it (and would start it a second time); closing the window forgets the session that
+  no page shows.
 
 ## 9. Event Interception (`@handle`)
 
@@ -977,7 +982,7 @@ block = await Qx(scene_data, system=rules)
 
 **Endpoint check.** `await llm_unavailable(timeout=10) -> str | None` (exported by `unisi`): None when the endpoint of `config.llm` answers `GET <base_url>/models` on the same client `Q` uses — one request, no retries; otherwise the reason for a user message (refused connection, timeout, HTTP error such as a wrong key, `'LLM is not configured (config.llm)'` before `setup_llmrag`). Opt-in: UNISI never calls it; an app calls it before a long job.
 
-**Rate / usage limits, unreachable endpoint.** A 429 from the endpoint propagates as `openai.RateLimitError`, a refused/broken connection as `openai.APIConnectionError` (timeouts: its subclass `APITimeoutError`; both after the openai client's own retries) unless the app sets a hook: `Unishare.llm_limit = async (exc, retry) -> response` — it gets both. `retry()` resends the same request; the hook may wait the limit out (e.g. a subscription's 5-hour window: sleep, then `retry()` as the probe) and return its response, or raise — that becomes the call's error. Nothing extra goes to the cache: the answer is cached by `Q` as usual.
+**Rate / usage limits, unreachable endpoint.** A 429 from the endpoint propagates as `openai.RateLimitError`, a refused/broken connection as `openai.APIConnectionError` (timeouts: its subclass `APITimeoutError`; both after the openai client's own retries) unless the app sets a hook: `Unishare.llm_limit = async (exc, retry) -> response` — it gets both. `retry()` resends the same request; the hook may wait the limit out (e.g. a subscription's 5-hour window: sleep, then `retry()` as the probe) and return its response, or raise — that becomes the call's error. Nothing extra goes to the cache: the answer is cached by `Q` as usual. **A stand-in** (`config.llm_fallback = {'model': 'stand-in'}`) takes the model's place instead of the hook: the same request (prompt, type, reasoning effort, images, system) is the stand-in's — its cached answer if any, else a call — and the answer is cached under the stand-in's name, so the model is asked again once it is back. The stand-in's own 429 goes to the hook as usual; `setup_llmrag()` rejects a stand-in that has a stand-in of its own.
 
 LLM provider is configured through `config.llm`.
 

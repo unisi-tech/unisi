@@ -807,7 +807,8 @@ async def _call_llm(
     where retry() resends this same request. The hook may wait it out (e.g. a
     subscription's usage window, a local proxy being restarted), calling retry()
     as its probe; what it returns is the response, what it raises is this call's
-    error. No hook — the error propagates as before.
+    error. No hook — the error propagates as before. A model with a stand-in
+    (config.llm_fallback) skips the hook: Q() hands the request to the stand-in.
 
     model / extra_body: per-call overrides, normally resolved by Q() via
     _resolve_llm. Omitted -> the config-level Unishare.llm_model /
@@ -868,7 +869,7 @@ async def _call_llm(
             response = await _acompletion(**kwargs)
             return response.choices[0].message.content
         except (_RateLimitError, _APIConnectionError) as exc:
-            if (hook := getattr(Unishare, 'llm_limit', None)) is None:
+            if model in (getattr(Unishare, 'llm_fallback', None) or {}) or (hook := getattr(Unishare, 'llm_limit', None)) is None:
                 raise
             return (await hook(exc, lambda: _acompletion(**kwargs))).choices[0].message.content
         except _BadRequestError as exc:
@@ -1034,6 +1035,9 @@ async def Q(
         through OpenRouter and 'gpt-x' through a direct endpoint are the same
         model): switching the endpoint in config.py keeps the cache.
         `images` and `system` are folded in only when actually passed.
+        A model the endpoint can't serve now (429, no connection) with a stand-in
+        in config.llm_fallback: the stand-in answers the same request, and its
+        answer is cached under the stand-in's name, not this model's.
     """
     identity = format_vars.pop('identity', _DEFAULT_IDENTITY)
 
@@ -1080,8 +1084,16 @@ async def Q(
                 # Treat this as a cache miss and go to the LLM fresh.
                 pass
 
-    content = await _call_llm(final_prompt, type_value, images=images,
-                              model=eff_model, extra_body=eff_extra, system=system)
+    try:
+        content = await _call_llm(final_prompt, type_value, images=images,
+                                  model=eff_model, extra_body=eff_extra, system=system)
+    except (_RateLimitError, _APIConnectionError):
+        # The endpoint can't serve this model now (its usage limit, no connection) and
+        # config.llm_fallback names a stand-in: the same request is the stand-in's —
+        # its cached answer first, a new one cached under its own name.
+        if not (spare := (getattr(Unishare, 'llm_fallback', None) or {}).get(eff_model)):
+            raise
+        return await Qx(final_prompt, type_value, images, model=spare, reasoning=reasoning, system=system)
     result = _parse_response(content, type_value)  # raises on malformed — never reaches cache.set below
 
     if cache is not None:
@@ -1269,6 +1281,11 @@ def setup_llmrag() -> None:
     # Models whose cached answers stand in for the configured one on the same
     # request (see Q's cache lookup): switching models keeps what was computed.
     Unishare.llm_cache_fallback = list(getattr(config, 'llm_cache_fallback', None) or [])
+    # {model: its stand-in} while the endpoint can't serve the model (Q); a stand-in
+    # is not replaced in turn — it waits in the llm_limit hook like any model.
+    Unishare.llm_fallback = dict(getattr(config, 'llm_fallback', None) or {})
+    if chained := set(Unishare.llm_fallback.values()) & set(Unishare.llm_fallback):
+        raise ValueError(f'config.llm_fallback: a stand-in has a stand-in of its own: {sorted(chained)}')
 
 
 # ---------------------------------------------------------------------------

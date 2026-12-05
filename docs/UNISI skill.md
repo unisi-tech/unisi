@@ -139,6 +139,7 @@ several of these.
 | `llm` | `None` | LLM provider config — see §8 |
 | `llm_cache` | unset | Directory path — enables a persistent disk cache for `Q()`/`Qx()` |
 | `llm_cache_fallback` | unset | Models whose cached answer to the same request stands in on a miss — a model switch keeps what was computed (read only) |
+| `llm_fallback` | unset | `{model: stand-in}` — while the endpoint can't serve the model (429, no connection), `Q()` asks the stand-in, cached under its name |
 | `llm_cache_ttl` | `None` | Cache entry lifetime in seconds; `None` = never expires (no size limit: diskcache's default 1 GiB eviction is off) |
 | `temperature` | `0.0` | LLM sampling temperature |
 | `strict_schema` | `True` | Whether structured `Q()` calls request strict JSON-Schema enforcement (auto-falls back per-model if a provider rejects it) |
@@ -321,7 +322,12 @@ responses, so the job **must** end with `await user.progress(None)` (in a
 `await user.dialog(Dialog(...))` (spec §10): open in every view of the session,
 the callback runs on a command in any of them (Esc — `None`); the job awaits a
 future the callback resolves. A `Dialog` merely *sent* from a task has no
-`active_dialog`, and its buttons do nothing.
+`active_dialog`, and its buttons do nothing. The job outlives its page (the
+tab slept, the network dropped): while its window with commands is open the
+session is not forgotten (`User.forget`), and with `share` a page that comes
+joins the job's user as a view — the window, working buttons, the same module
+state (a "running" flag of the app) — instead of a fresh user that would show
+nothing and start the job a second time (vidcreator, 2026-12-05).
 
 ### CPU-bound / blocking work — do not call it inline
 
@@ -458,6 +464,9 @@ A 429 propagates as `openai.RateLimitError`, an unreachable endpoint as
 `Unishare.llm_limit = async (exc, retry) -> response` (in a regular module, not
 a per-user block): both go to it. `retry()` resends the same request, so the hook can wait out
 a usage window or a proxy restart with `retry()` as its probe and return the response, or raise.
+A model with a stand-in (`config.llm_fallback = {'gpt-x': 'claude-y'}`) skips the hook: `Q()` gives the same request
+to the stand-in (its cached answer first) and caches the answer under the stand-in's name; the stand-in's own 429 goes
+to the hook. No chains: `setup_llmrag()` rejects a stand-in with a stand-in of its own.
 
 ### Endpoint reachable? (`llm_unavailable`)
 

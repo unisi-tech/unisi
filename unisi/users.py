@@ -184,10 +184,13 @@ class User(ModulesMixin, UserPersistMixin):
         open until progress(None) (or a progress without commands)."""
         commands = list(commands) if commands and value is not None else None
         # the window is the session's: every view of it shows the window and its buttons
-        # work in each of them (a click comes to the user of that view)
-        for user in self.reflections or [self]:
+        # work in each of them (a click comes to the user of that view); and the user of the
+        # work itself, when its page is gone already (forget)
+        for user in self.reflections if self in self.reflections else [*self.reflections, self]:
             user.progress_handler = on_command if commands else None
             user.progress_state = None if value is None else (str(value), commands)
+        if not commands:
+            self.forget()
         if not self.testing:
             msg = TypeMessage('progress', None if value is None else str(value), *updates, user = self)
             if commands:
@@ -232,13 +235,24 @@ class User(ModulesMixin, UserPersistMixin):
             self.voice.stop()                
         if self.reflections: #reflections is common array
             self.reflections.remove(self) #not optimized for len == 1 -> clear(), because weird bug occurs
-        if not self.reflections and Unishare.sessions.get(self.session) is self:
-            del Unishare.sessions[self.session]
+        self.gone = True
+        self.forget()
         session_registry.closed(self.session, self)
         if notify_monitor:
             await notify_monitor('-', self.session, self.last_message)
         if config.share:
             self.log(f'User is disconnected, session: {self.session}', type = 'info')
+
+    def forget(self):
+        """Forget the session (`Unishare.sessions`) once no page shows it -- but not while background
+        work goes on in it (a progress window with commands): the work holds its user, and a page that
+        comes joins that user as one more view (make_user) with the window and its commands, instead of
+        a new user that knows nothing of the work and starts it a second time. The work closing its
+        window (progress) forgets the session nobody shows any more."""
+        root = Unishare.sessions.get(self.session)
+        if root and all(getattr(view, 'gone', False) for view in root.reflections or [root]) \
+                and not (root.progress_state and root.progress_state[1]):
+            del Unishare.sessions[self.session]
 
     def update_menu(self):
         menu = [[info.name, info.icon] for info in self.screen_registry]

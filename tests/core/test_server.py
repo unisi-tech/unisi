@@ -615,6 +615,48 @@ class TestWebsocketHandler:
                 assert clicked == ["Cancel"]
 
     @pytest.mark.asyncio
+    async def test_work_keeps_its_session_when_the_page_is_gone_and_a_page_that_comes_joins_it(
+        self, app_client, monkeypatch, clean_state
+    ):
+        # the page of a long job went (sleep, network) while the job goes on in its user: a page that comes is
+        # one more view of that user -- the window and its commands -- not a new user that knows nothing of the
+        # job (and starts it a second time); the job closing its window forgets the session nobody shows
+        clicked = []
+
+        async def gone(user):
+            from unisi.sessions import session_registry
+            for _ in range(200):
+                if user not in session_registry.users("progress-3"):
+                    return
+                await asyncio.sleep(0.01)
+            raise AssertionError("the server did not see the page go")
+
+        monkeypatch.setattr(server_mod.config, "share", False)
+        async with app_client.ws_connect("/ws?session=progress-3") as ws1:
+            await ws1.receive_json()
+            root = Unishare.sessions["progress-3"]
+            await root.progress("Rendering", commands=["Cancel"], on_command=clicked.append)
+            await ws1.receive_json()
+        await gone(root)
+        assert Unishare.sessions["progress-3"] is root
+
+        monkeypatch.setattr(server_mod.config, "share", True)
+        async with app_client.ws_connect("/ws?session=progress-3") as ws2:
+            assert (await ws2.receive_json())["type"] == "screen"
+            shown = await ws2.receive_json()
+            assert (shown["type"], shown["value"], shown["commands"]) == ("progress", "Rendering", ["Cancel"])
+            await root.progress("Rendering 2/5", commands=["Cancel"], on_command=clicked.append)
+            assert (await ws2.receive_json())["value"] == "Rendering 2/5"
+            await ws2.send_json({"path": ["Cancel", "progress"], "event": "changed", "value": None})
+            await ws2.receive()
+            assert clicked == ["Cancel"]
+            view = next(u for u in root.reflections if u is not root)
+        await gone(view)
+        assert Unishare.sessions["progress-3"] is root
+        await root.progress(None)
+        assert "progress-3" not in Unishare.sessions
+
+    @pytest.mark.asyncio
     async def test_a_progress_window_closed_by_the_answer_is_not_shown_to_a_new_page(
         self, app_client, monkeypatch, clean_state
     ):
