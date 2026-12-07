@@ -1164,7 +1164,8 @@ claude mcp add --transport http app 'http://localhost:8000/mcp?session=<id>'
   type and text. A screen that declares `tools` is loaded (not shown, `prepare()` not run) when the agent lists or
   calls them, so a tool must not rely on its screen's `prepare()`.
 - **Holding hot reload.** `unisi.hold_reload(on)` counts holds: while there is one, changed files wait; the last
-  release replays each of them once. An agent holds it (`code_hold`) while it edits several files in a row, a long
+  release replays each of them once; a deleted one waits too (git checkout or stash replaces a file by unlink + create):
+  at the release a file that is back is a changed one, a file still gone a deleted one. An agent holds it (`code_hold`) while it edits several files in a row, a long
   background job while it runs — a half-edited module must not reload what the job is using.
 
 Tests: `tests/mcp/test_mcp.py`, `tests/modules/test_reloader_deps.py` (holding).

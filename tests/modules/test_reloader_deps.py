@@ -233,3 +233,47 @@ def test_the_other_views_get_the_new_screens_with_the_new_blocks():
     reloader.show_reloaded(root, module)
     assert same.screens == [module] and same.screens[0] is module is not old and same.modules == root.modules
     assert dropped.screens == [module] and dropped.opened == ["B"] and dropped.sent == [reloader.Redesign]
+
+
+# ── the watcher's handler exists only with hot_reload on: a second copy of the module with a fake Observer ─────────
+
+@pytest.fixture
+def watcher(monkeypatch):
+    import importlib.util, watchdog.observers
+    from unisi.users import User
+
+    class Observer:
+        schedule = start = lambda self, *a, **k: None
+    monkeypatch.setattr(watchdog.observers, "Observer", Observer)
+    monkeypatch.setattr(reloader.config, "hot_reload", True)
+    spec = importlib.util.find_spec("unisi.reloader")
+    live = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(live)
+    page = View()
+    page.dropped = []
+    page._drop_private_module = page.dropped.append
+    monkeypatch.setattr(User, "last_user", page)
+    monkeypatch.setitem(live.Unishare.sessions, "s", page)
+    return live, page
+
+
+def test_a_deleted_file_waits_while_hot_reload_is_held(watcher, tmp_path, monkeypatch):
+    """git checkout / stash replace a file by unlink + create: its `deleted` event went past the hold, dropped that block
+    alone and reloaded the screen at once -- the new block against the modules a job held (vidcreator: ImportError twice in
+    a run, `git stash` and `git stash pop` of blocks/pipeline.py). A file still gone at the release is a deleted one."""
+    from watchdog.events import FileDeletedEvent
+    live, page = watcher
+    back, gone = tmp_path / "blocks" / "back.py", tmp_path / "blocks" / "gone.py"
+    back.parent.mkdir()
+    back.write_text("x = 1\n")
+    changed, reloads = [], []
+    monkeypatch.setattr(live, "reload", lambda *a: reloads.append(a))
+    monkeypatch.setattr(live.event_handler, "on_modified", lambda event: changed.append(event.src_path))
+    live.hold_reload(True)
+    for path in (back, gone):
+        live.event_handler.on_deleted(FileDeletedEvent(str(path)))
+    assert page.dropped == [] and reloads == [] and live.queued == [str(back), str(gone)]
+    live.hold_reload(False)
+    wait_for(page.dropped, 1)
+    assert changed == [str(back)]                                              # back by the release: changed
+    assert page.dropped == ["blocks.gone"] and reloads == [("a.py", True)]     # still gone: deleted

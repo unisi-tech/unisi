@@ -237,7 +237,9 @@ else:
                                 reload(current.split(divpath)[-1], changed_dependency) 
                                                     
         def on_deleted(self, event):            
-            if not event.is_directory and (user := live_view(User.last_user, Unishare.sessions)):
+            if event.src_path.endswith('.py') and not event.is_directory and (user := live_view(User.last_user, Unishare.sessions)):
+                if deferred(event.src_path):
+                    return
                 arr = event.src_path.split(divpath) 
                 name = arr[-1]
                 dir = arr[-2]  
@@ -285,7 +287,8 @@ else:
                 self.on_modified(FileModifiedEvent(event.dest_path))
 
     event_handler = ScreenEventHandler()
-    replay = lambda path: event_handler.on_modified(FileModifiedEvent(path))
+    # a file back by the release was replaced (git checkout: unlink + create) -- changed; one still gone -- deleted
+    replay = lambda path: (event_handler.on_modified if os.path.exists(path) else event_handler.on_deleted)(FileModifiedEvent(path))
     observer = Observer()
     path = os.getcwd()
     observer.schedule(event_handler, path, recursive = True)
