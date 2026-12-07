@@ -1088,7 +1088,9 @@ blocks = [controls]
 - `prepare()` runs when screen is displayed and is appropriate for sync/rebuild logic.
 -  A standout feature of HTML component is its interactive zoom capability: by including a scale property (e.g., "scale": 1) in your data configuration, a slider control will automatically render above the content. This allows end-users to dynamically scale the entire HTML block—including text, images, and layout—from 0.5x to 3.0x. 
 - An `HTML` unit's content keeps off its edges (8px above and below, 12px at the sides), and its scroll bars — as a `Tree`'s and a
-  list's — show whenever the content does not fit, without a hover, each thumb in the middle of its track.
+  list's — show whenever the content does not fit, without a hover, each thumb in the middle of its track. Its name and the
+  `scale` slider above it keep off the edges too: the name as a `Chat`'s (8px), the slider 16px (its thumb overhangs the
+  ends of the track by 10px).
 - An `HTML` unit with a `changed` handler receives its DOM events (`click`, `mouseover`, `mouseout`, `focus`, ...) as `{type, target: {tagName, id, classList, attributes, value}}` — filter by `type` in the handler. After a handler switched the screen (`return user.set_screen(...)`), late non-click events of the previous screen's HTML unit are dropped silently instead of the "does not exist" error.
 - A keyed-persist key function (§14.2) should return plain, JSON-serializable values and read *other* units, not the persisted unit's own value — a key derived from the unit's own state is self-referential and won't behave usefully.
 - If a keyed-persist key function raises, the error is logged and that unit's persistence is skipped for the request; it does not fail the request.
