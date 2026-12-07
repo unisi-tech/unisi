@@ -457,7 +457,7 @@ Net(name, value?, topology?, **kwargs)
 ```
 
 ### HTML
-Displays a raw HTML/JS string.
+Displays a raw HTML/JS string, off the edges of its frame; its scroll bars show whenever it does not fit.
 ```
 HTML(name, html_string, changed_handler?)
 ```
