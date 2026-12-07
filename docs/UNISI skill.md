@@ -611,7 +611,7 @@ selection, no focus, nothing sent back; `[]`/`False` clears it. Unrelated to `li
 
 **`tooltip` — hints.** `Unit(..., tooltip='text')` on any unit (a `Button` too) or `Block`; set or changed in a
 handler like any attribute (`unit.tooltip = '...'`; `''` or `None` removes it) and it reaches the client by the usual
-change tracking. The bundled client shows it once the pointer has rested on the unit for 0.5 s: for a `Block`, `Table`,
+change tracking; its line breaks are kept. The bundled client shows it once the pointer has rested on the unit for 0.5 s: for a `Block`, `Table`,
 `Tree`, `Select(type='list')` or `TextArea` on the **name**, above it; for any other element on the **element**, below it
 (above it where there is no room) — so it does not lie over the data. A `Button`'s hint comes at once. A name that begins
 with `_` is not shown, so a tree, list, text area or table with one shows the hint for the element as a whole (a block

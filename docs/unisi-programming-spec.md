@@ -465,7 +465,7 @@ def check_name(unit, value):
     unit.tooltip = 'Your full name' if value.isalpha() else 'Letters only'
 ```
 
-The text is shown as it is: a number is shown as text, blanks at its ends are dropped, any other kind of value gives no
+The text is shown as it is: its line breaks are kept (one point a line), a number is shown as text, blanks at its ends are dropped, any other kind of value gives no
 hint. The server does nothing with the attribute and is never told about the hint. The bundled client (`uniqua`)
 shows it so:
 
@@ -515,7 +515,7 @@ Common table options:
 - `type="table"` or `type="chart"`
 - `view="i-1,2"` for chart projection
 - `multimode=True` for multi-row select
-- `max_column_length=40` (default `40`) — display-only cap on a cell's text
+- `max_column_length=40` (default `40`) — display-only: how many characters a column of longer texts shows at least
 - `linked=[row indexes]` — rows that a selection in another block refers to, marked and
   scrolled into view by the client without touching the selection (§11, "Cross-reference marks")
 - `toggles=True` — boolean cells are checkboxes clickable right in the row, without
@@ -528,11 +528,13 @@ Common table options:
 `max_column_length` is a plain attribute like `dense`/`editing` — the
 server never truncates anything itself, it just ships the number over the
 wire like any other kwarg (`unisi/units.py`, `Unit.add`/`__getstate__`).
-Interpreting it is the **client's** job: the bundled Quasar client
-(`uniqua`) cuts a cell's text to this many characters plus `"..."` once it
-runs longer, and shows the untruncated value in a hover pop-up. An
-array-valued cell that would render longer than this collapses to
-`"array[N]..."` (`N` = its element count) the same way, again with the
+Interpreting it is the **client's** job: in the bundled Quasar client
+(`uniqua`) a column with a text longer than this is at least this many
+characters wide and takes the room of the table that the other columns
+do not need; its texts are cut with `"..."` where the column ends, so a
+table stretched by the user shows more of them, and the whole value is in
+a hover pop-up. An array-valued cell that would render longer than this
+collapses to `"array[N]..."` (`N` = its element count), again with the
 full value on hover. A custom `config.web_client` (§15 of `UNISI
 skill.md`) is free to ignore `max_column_length` entirely or interpret it
 differently — nothing about the wire protocol depends on it.
