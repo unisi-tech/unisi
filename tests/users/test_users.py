@@ -22,7 +22,7 @@ import pytest
 
 from unisi.common import Message, ReceivedMessage, Unishare
 from unisi.containers import Dialog
-from unisi.units import Edit
+from unisi.units import Button, Edit
 from unisi.utils import testdir
 
 
@@ -542,6 +542,25 @@ class TestResult4MessageDialogs:
         assert seen == ["Ok"]
         assert user.active_dialog is None
         assert partner.sent  # close_message was broadcast to the other reflected session
+
+    @pytest.mark.asyncio
+    async def test_units_a_handler_in_the_open_dialog_returns_update_it_in_place(self, make_user, wire_send):
+        """A Preview button of a dialog shows a picture in it: the units it returns (those of a dialog are not tracked) go
+        with the path [name, question] -- the client redraws them in the open window -- and the dialog stays open."""
+        user = make_user("home")
+        wire_send(user)
+        picture, color = Edit('Picture', ''), Edit('Color', 'warm')
+
+        def preview(button, value):
+            picture.value, color.value = 'frame.png', 'silver'
+            return picture, color
+        dialog = Dialog("New title", lambda *_: None, [Button('Preview', preview)], picture, [color])
+        user.active_dialog = dialog
+
+        message = user.prepare_result(await user.result4message(received(dialog.name, 'Preview', 'changed', None)))
+
+        assert sorted(u['path'] for u in message.updates) == [['Color', 'New title'], ['Picture', 'New title']]
+        assert user.active_dialog is dialog
 
     @pytest.mark.asyncio
     async def test_dialog_handler_returning_a_new_dialog_opens_it(self, make_user, wire_send):

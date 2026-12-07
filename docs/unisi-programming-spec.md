@@ -358,6 +358,11 @@ async def on_dialog(dialog, command):
 Units a handler changes before returning a `Dialog` (a player paused for the window) are sent ahead of it in a
 message of their own: the client shows a dialog without applying updates.
 
+A handler in an open dialog (a Preview button, a select of the dialog) changes its units in place: it returns the
+changed units -- a `Dialog` is not a block, its units are not tracked -- and the server sends them with the path
+`[name, question]` (the open dialog is first among `User.blocks`); the client redraws them in the open window, what the
+person typed in its other fields stays. Returning the `Dialog` itself again opens it anew.
+
 One dialog is open at a time: a handler returning a `Dialog` while another is open (e.g. the button
 that opens it clicked twice) replaces it on the server (`user.active_dialog`) and in the client, which
 hides the previous one without reporting it.

@@ -117,7 +117,8 @@ requiring a full screen replace:
 ```
 
 - `path` is the element's location from itself outward:
-  `[unit_name, immediate_parent_block_name, ..., top_level_block_name]`.
+  `[unit_name, immediate_parent_block_name, ..., top_level_block_name]`. A unit of the open dialog: `[unit_name,
+  dialog_question]` -- the dialog counts as a top-level block; the client redraws the unit in the open dialog.
 - `updates` lists **side-effect** changes only — units other than the one
   the incoming message targeted that also changed as a result (UNISI's
   automatic change tracking, see the framework's own gotchas doc). The

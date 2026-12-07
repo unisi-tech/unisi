@@ -601,7 +601,7 @@ Every constructor below also accepts `persist=` (§9), `tooltip=` (a hint; see b
 | `Table(name, panda=df, **kwargs)` | pandas-backed (`PandaTable`) — same append/delete/modify hooks, operating on the DataFrame |
 | `Block(name, *children, **options)` | `closable=True` gives it a `.close` that removes it from `user.screen.blocks`; `scaler=True` auto-adds a `ContentScaler` (above); `select=True` / `select='Name'` makes the blocks in it an accordion (below); `tooltip='text'` is a hint shown when the pointer rests on the block's name; any other option becomes a plain attribute for the frontend to read |
 | `ParamBlock(name, *units, changed=None, row=3, strict='recurse', persist=False, **params)` | value-type → widget mapping and reassignable `.params` — full contract in the spec §7 |
-| `Dialog(question, callback, *content, commands=['Ok','Cancel'], icon=?)` | first `commands` entry renders as primary |
+| `Dialog(question, callback, *content, commands=['Ok','Cancel'], icon=?)` | first `commands` entry renders as primary; its units are not tracked: a handler in the open dialog returns the units it changed -- redrawn in place, the dialog stays open (spec §10) |
 
 **`linked` — marks for what a selection refers to.** `unit.linked = True` (any element or a
 `Block`) and `table.linked = [row indexes]` (or one index) mark what the current selection in
