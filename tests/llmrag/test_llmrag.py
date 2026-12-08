@@ -960,8 +960,6 @@ class TestCallLLM:
     @run_async
     async def test_stand_in_answers_while_the_model_is_out(self, fake_llm, tmp_path):
         Unishare.llm_cache = llmrag.QueryCache(str(tmp_path / 'cache'))
-        fake_llm.responses = ['before', '-', '-', '-', 'stand-in', 'model']
-        assert await llmrag.Qx('check', model='spare') == 'before'
         Unishare.llm_fallback = {'main': 'spare'}
         hooked = []
 
@@ -970,13 +968,40 @@ class TestCallLLM:
             return await retry()
 
         Unishare.llm_limit = wait
-        fake_llm.errors = {1: FakeRateLimitError(), 2: FakeConnectionError(), 3: FakeRateLimitError()}
-        # лимит модели — ответ её замены на тот же запрос из кэша, без хука и без вызова замены
-        assert await llmrag.Qx('check', model='main') == 'before' and len(fake_llm.calls) == 2 and not hooked
-        # нет связи — спрошена замена; её лимит — хук, как у любой модели; ответ — в кэш под её именем
-        assert await llmrag.Qx('new check', model='main') == 'stand-in'
-        assert [c['model'] for c in fake_llm.calls[2:]] == ['main', 'spare', 'spare'] and hooked == ['usage_limit_reached']
-        assert await llmrag.Qx('new check', model='main') == 'model' and fake_llm.calls[5]['model'] == 'main'
+        fake_llm.responses = ['-', 'stand-in', 'model']
+        fake_llm.errors = {0: FakeRateLimitError()}
+        # лимит модели — тот же запрос её замене, без хука; ответ — в кэше под именем замены
+        assert await llmrag.Qx('check', model='main') == 'stand-in' and not hooked
+        assert [c['model'] for c in fake_llm.calls] == ['main', 'spare']
+        # модель вернулась — ответ замены остаётся ответом на тот же запрос: проверка, что идёт при каждом прогоне, не меняет вердикт
+        assert await llmrag.Qx('check', model='main') == 'stand-in' and len(fake_llm.calls) == 2
+        assert await llmrag.Qx('new check', model='main') == 'model' and fake_llm.calls[2]['model'] == 'main'
+
+    @run_async
+    async def test_both_out_the_probe_asks_the_model_first(self, fake_llm, tmp_path):
+        Unishare.llm_cache = llmrag.QueryCache(str(tmp_path / 'cache'))
+        Unishare.llm_fallback = {'a': 'b', 'b': 'a'}                  # пары в обе стороны: замену не заменяют дальше
+        seen = []
+
+        async def wait(exc, retry):                                    # ожидание приложения: проба, пока кто-то не ответит
+            seen.append(type(exc).__name__)
+            while True:
+                try:
+                    return await retry()
+                except (llmrag._RateLimitError, llmrag._APIConnectionError):
+                    seen.append('probe')
+
+        Unishare.llm_limit = wait
+        fake_llm.responses = ['-'] * 4 + ['a back', '-', 'from c']
+        fake_llm.errors = {0: FakeRateLimitError(), 1: FakeConnectionError(), 2: FakeRateLimitError(), 3: FakeRateLimitError(),
+                           5: FakeRateLimitError()}
+        # обе вне — хук; проба — сначала модель, потом замена; модель вернулась первой — ответ её, в кэше под её именем
+        assert await llmrag.Qx('check', model='a') == 'a back' and seen == ['FakeConnectionError', 'probe']
+        assert [c['model'] for c in fake_llm.calls] == ['a', 'b', 'a', 'b', 'a']
+        Unishare.llm_fallback = {}
+        assert await llmrag.Qx('check', model='a') == 'a back' and len(fake_llm.calls) == 5
+        # своя замена вызова — поверх config.llm_fallback
+        assert await llmrag.Qx('other', model='a', fallback='c') == 'from c' and fake_llm.calls[6]['model'] == 'c'
 
     @run_async
     async def test_rate_limit_hook_raise_is_the_call_error(self, fake_llm):
@@ -1260,14 +1285,11 @@ class TestSetupLlmrag:
         llmrag.setup_llmrag()
         assert llmrag._acompletion is None
 
-    def test_fallback_stand_in_is_not_replaced(self, fake_config):
+    def test_fallback_pairs_go_both_ways(self, fake_config):
         fake_config.llm = ['host', 'http://localhost:11434/v1']
-        fake_config.llm_fallback = {'a': 'b'}
+        fake_config.llm_fallback = {'a': 'b', 'b': 'a'}
         llmrag.setup_llmrag()
-        assert Unishare.llm_fallback == {'a': 'b'}
-        fake_config.llm_fallback = {'a': 'b', 'b': 'c'}
-        with pytest.raises(ValueError, match=r"stand-in of its own: \['b'\]"):
-            llmrag.setup_llmrag()
+        assert Unishare.llm_fallback == {'a': 'b', 'b': 'a'}
 
     def test_host_two_element_form(self, fake_config, monkeypatch):
         monkeypatch.delenv('SOME_ENV', raising=False)

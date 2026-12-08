@@ -776,6 +776,7 @@ async def _call_llm(
     model: str | None = None,
     extra_body: Any = _REASONING_UNSET,
     system: str | None = None,
+    wait: bool = True,
 ) -> str:
     """
     Invokes the LLM via AsyncOpenAI (OpenAI-compatible endpoint).
@@ -803,12 +804,12 @@ async def _call_llm(
 
     A 429 (rate or usage limit) or an unreachable endpoint (APIConnectionError,
     timeouts included — after the openai client's own retries) goes to the app's
-    hook, if it set one: `Unishare.llm_limit = async (exc, retry) -> response`,
+    hook, if it set one: `Unishare.llm_limit = async (exc, retry) -> what retry() returned`,
     where retry() resends this same request. The hook may wait it out (e.g. a
     subscription's usage window, a local proxy being restarted), calling retry()
     as its probe; what it returns is the response, what it raises is this call's
-    error. No hook — the error propagates as before. A model with a stand-in
-    (config.llm_fallback) skips the hook: Q() hands the request to the stand-in.
+    error. No hook — the error propagates as before. wait=False skips the hook:
+    Q() tries the model's stand-in first (see Q's `fallback`).
 
     model / extra_body: per-call overrides, normally resolved by Q() via
     _resolve_llm. Omitted -> the config-level Unishare.llm_model /
@@ -869,7 +870,7 @@ async def _call_llm(
             response = await _acompletion(**kwargs)
             return response.choices[0].message.content
         except (_RateLimitError, _APIConnectionError) as exc:
-            if model in (getattr(Unishare, 'llm_fallback', None) or {}) or (hook := getattr(Unishare, 'llm_limit', None)) is None:
+            if not wait or (hook := getattr(Unishare, 'llm_limit', None)) is None:
                 raise
             return (await hook(exc, lambda: _acompletion(**kwargs))).choices[0].message.content
         except _BadRequestError as exc:
@@ -946,6 +947,7 @@ async def Q(
     model: str | None = None,
     reasoning: Any = None,
     system: str | None = None,
+    fallback: str | None = None,
     **format_vars,
 ) -> Any:
     """
@@ -995,6 +997,11 @@ async def Q(
                      from their cache. None (default) sends no system message
                      and keeps the request and cache key unchanged. Not a
                      {system} placeholder either.
+        fallback:    optional stand-in model (keyword-only) — e.g. one of
+                     another subscription — for while the endpoint can't serve
+                     the model (429, no connection). None (default) ->
+                     config.llm_fallback's stand-in of the model, if any. See
+                     the Note. Not a {fallback} placeholder either.
         **format_vars:
                      named variables for substitution into str_prompt.
                      Unlike the original, ONLY explicitly passed values;
@@ -1036,8 +1043,11 @@ async def Q(
         model): switching the endpoint in config.py keeps the cache.
         `images` and `system` are folded in only when actually passed.
         A model the endpoint can't serve now (429, no connection) with a stand-in
-        in config.llm_fallback: the stand-in answers the same request, and its
-        answer is cached under the stand-in's name, not this model's.
+        (`fallback`): the stand-in answers the same request, its answer is cached
+        under the stand-in's name and stays the answer to that request — the model,
+        back again, is not asked it anew (a check repeated on each run keeps its
+        verdict). Both out — the llm_limit hook; its probe asks the model first,
+        then the stand-in: whichever is back first answers.
     """
     identity = format_vars.pop('identity', _DEFAULT_IDENTITY)
 
@@ -1052,20 +1062,22 @@ async def Q(
     )
 
     eff_model, eff_reasoning, eff_extra = _resolve_llm(model, reasoning)
+    # the model, then its stand-in — while the endpoint can't serve the model
+    models = [eff_model, *filter(None, [fallback or (getattr(Unishare, 'llm_fallback', None) or {}).get(eff_model)])]
 
     cache: QueryCache | None = Unishare.llm_cache
     # Images and system are appended rather than always-present, so a call
     # without them keeps the exact cache key it always had — see the Note above.
     tail = (f':img:{_images_cache_key(images)}' if images else '') + (f':sys:{system}' if system else '')
     key_for = lambda m: f'{_type_key(type_value)}:{final_prompt}:llm:{m.rsplit("/", 1)[-1]}:{eff_reasoning or "-"}{tail}'
-    cache_key = key_for(eff_model)
 
     if cache is not None:
-        # The same request answered by a model this one replaced (config.llm_cache_fallback),
+        # The stand-in's answer (given while the model was out) is the answer to this request too.
+        # Then the same request answered by a model this one replaced (config.llm_cache_fallback),
         # with the same reasoning effort: reused, not re-asked — a model switch would
         # otherwise re-ask every check an app repeats on each run and get other answers.
         # Read only: the answer is not copied under this model's key.
-        keys = [cache_key, *map(key_for, getattr(Unishare, 'llm_cache_fallback', None) or ())]
+        keys = map(key_for, [*models, *(getattr(Unishare, 'llm_cache_fallback', None) or ())])
         cached = next((c for key in keys if (c := cache.get(key)) is not None), None)
         if cached is not None:
             try:
@@ -1084,20 +1096,29 @@ async def Q(
                 # Treat this as a cache miss and go to the LLM fresh.
                 pass
 
+    async def ask() -> tuple[str, str]:
+        """(model, its answer): the first of models the endpoint serves now; all out — the last
+        one's error. A lone model waits in the llm_limit hook inside _call_llm, as always."""
+        for i, m in enumerate(models, 1):
+            try:
+                return m, await _call_llm(final_prompt, type_value, images=images, model=m, extra_body=eff_extra,
+                                          system=system, wait=len(models) == 1)
+            except (_RateLimitError, _APIConnectionError):
+                if i == len(models):
+                    raise
+
     try:
-        content = await _call_llm(final_prompt, type_value, images=images,
-                                  model=eff_model, extra_body=eff_extra, system=system)
-    except (_RateLimitError, _APIConnectionError):
-        # The endpoint can't serve this model now (its usage limit, no connection) and
-        # config.llm_fallback names a stand-in: the same request is the stand-in's —
-        # its cached answer first, a new one cached under its own name.
-        if not (spare := (getattr(Unishare, 'llm_fallback', None) or {}).get(eff_model)):
+        answered, content = await ask()
+    except (_RateLimitError, _APIConnectionError) as exc:
+        # The model and its stand-in are both out (usage limits, no connection): the hook
+        # waits — its probe asks the model first, then the stand-in.
+        if len(models) == 1 or (hook := getattr(Unishare, 'llm_limit', None)) is None:
             raise
-        return await Qx(final_prompt, type_value, images, model=spare, reasoning=reasoning, system=system)
+        answered, content = await hook(exc, ask)
     result = _parse_response(content, type_value)  # raises on malformed — never reaches cache.set below
 
     if cache is not None:
-        cache.set(cache_key, content)
+        cache.set(key_for(answered), content)
 
     return result
 
@@ -1110,6 +1131,7 @@ async def Qx(
     model: str | None = None,
     reasoning: Any = None,
     system: str | None = None,
+    fallback: str | None = None,
 ) -> Any:
     """
     Calls the LLM without any formatting or identity prefix.
@@ -1118,10 +1140,10 @@ async def Qx(
     images: same optional image(s) Q() accepts — see its docstring for the
         full list of accepted forms (URL, data URI, local file path, raw
         bytes, or a manual dict). None (default) sends no image.
-    model / reasoning / system: optional, same as Q().
+    model / reasoning / system / fallback: optional, same as Q().
     """
     return await Q(str_prompt, type_value, format=False, extend=False, images=images,
-                   model=model, reasoning=reasoning, system=system)
+                   model=model, reasoning=reasoning, system=system, fallback=fallback)
 
 
 # ---------------------------------------------------------------------------
@@ -1281,11 +1303,9 @@ def setup_llmrag() -> None:
     # Models whose cached answers stand in for the configured one on the same
     # request (see Q's cache lookup): switching models keeps what was computed.
     Unishare.llm_cache_fallback = list(getattr(config, 'llm_cache_fallback', None) or [])
-    # {model: its stand-in} while the endpoint can't serve the model (Q); a stand-in
-    # is not replaced in turn — it waits in the llm_limit hook like any model.
+    # {model: its stand-in} while the endpoint can't serve the model (Q's default `fallback`);
+    # pairs may go both ways ({'a': 'b', 'b': 'a'}): a stand-in is never replaced in turn.
     Unishare.llm_fallback = dict(getattr(config, 'llm_fallback', None) or {})
-    if chained := set(Unishare.llm_fallback.values()) & set(Unishare.llm_fallback):
-        raise ValueError(f'config.llm_fallback: a stand-in has a stand-in of its own: {sorted(chained)}')
 
 
 # ---------------------------------------------------------------------------

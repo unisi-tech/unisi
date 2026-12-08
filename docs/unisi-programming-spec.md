@@ -49,7 +49,7 @@ Supported keys (from defaults in `unisi/utils.py`):
 | `llm` | tuple/list/None | `None` | LLM provider config |
 | `llm_cache` | str (optional) | unset | Directory enabling a persistent disk cache for `Q()`/`Qx()` results; keyed by prompt, expected type, effective model and reasoning effort (§15.2) |
 | `llm_cache_fallback` | list[str] (optional) | unset | Models whose cached answer to the same request (same prompt, type, reasoning effort) stands in for the configured model's on a cache miss — a model switch keeps what was computed (§15.2) |
-| `llm_fallback` | dict[str, str] (optional) | unset | `{model: stand-in}`: while the endpoint can't serve the model (429, no connection), `Q()` hands the request to the stand-in, cached under its name; a stand-in has no stand-in of its own (§15.2) |
+| `llm_fallback` | dict[str, str] (optional) | unset | `{model: stand-in}`: while the endpoint can't serve the model (429, no connection), `Q()` hands the request to the stand-in, cached under its name; the default of `Q(..., fallback=...)`; pairs may go both ways (§15.2) |
 | `llm_cache_ttl` | int/None | `None` | Cache entry lifetime in seconds; `None` = never expires (no size limit: entries are never evicted) |
 | `temperature` | float | `0.0` | LLM sampling temperature |
 | `strict_schema` | bool | `True` | Whether structured `Q()` calls request strict JSON-Schema enforcement |
@@ -937,7 +937,7 @@ table = Table("Persons", llm={"Date of birth": "Name", "Occupation": True}, ...)
 
 ### 15.2 Explicit queries
 
-`Q(prompt, type_value=..., images=None, *, model=None, reasoning=None, system=None, **format_vars)` returns an awaitable with typed JSON validation.
+`Q(prompt, type_value=..., images=None, *, model=None, reasoning=None, system=None, fallback=None, **format_vars)` returns an awaitable with typed JSON validation.
 
 ```python
 country_info = await Q(
@@ -946,7 +946,7 @@ country_info = await Q(
 )
 ```
 
-`Qx(prompt, type_value=str, images=None, *, model=None, reasoning=None, system=None)` is raw/non-extended prompt mode.
+`Qx(prompt, type_value=str, images=None, *, model=None, reasoning=None, system=None, fallback=None)` is raw/non-extended prompt mode.
 
 `images` (optional, on both `Q` and `Qx`) attaches one or more images to the query for vision-capable models — a single value or a `list`; `None` by default, which sends no image and leaves the request/cache key identical to a call made without this parameter at all. Each image is one of:
 - `'http://...'` / `'https://...'` — passed straight through as a remote URL
@@ -989,7 +989,7 @@ block = await Qx(scene_data, system=rules)
 
 **Endpoint check.** `await llm_unavailable(timeout=10) -> str | None` (exported by `unisi`): None when the endpoint of `config.llm` answers `GET <base_url>/models` on the same client `Q` uses — one request, no retries; otherwise the reason for a user message (refused connection, timeout, HTTP error such as a wrong key, `'LLM is not configured (config.llm)'` before `setup_llmrag`). Opt-in: UNISI never calls it; an app calls it before a long job.
 
-**Rate / usage limits, unreachable endpoint.** A 429 from the endpoint propagates as `openai.RateLimitError`, a refused/broken connection as `openai.APIConnectionError` (timeouts: its subclass `APITimeoutError`; both after the openai client's own retries) unless the app sets a hook: `Unishare.llm_limit = async (exc, retry) -> response` — it gets both. `retry()` resends the same request; the hook may wait the limit out (e.g. a subscription's 5-hour window: sleep, then `retry()` as the probe) and return its response, or raise — that becomes the call's error. Nothing extra goes to the cache: the answer is cached by `Q` as usual. **A stand-in** (`config.llm_fallback = {'model': 'stand-in'}`) takes the model's place instead of the hook: the same request (prompt, type, reasoning effort, images, system) is the stand-in's — its cached answer if any, else a call — and the answer is cached under the stand-in's name, so the model is asked again once it is back. The stand-in's own 429 goes to the hook as usual; `setup_llmrag()` rejects a stand-in that has a stand-in of its own.
+**Rate / usage limits, unreachable endpoint.** A 429 from the endpoint propagates as `openai.RateLimitError`, a refused/broken connection as `openai.APIConnectionError` (timeouts: its subclass `APITimeoutError`; both after the openai client's own retries) unless the app sets a hook: `Unishare.llm_limit = async (exc, retry) -> what retry() returned` — it gets both. `retry()` resends the same request; the hook may wait the limit out (e.g. a subscription's 5-hour window: sleep, then `retry()` as the probe) and return what `retry()` returned (opaque to the hook), or raise — that becomes the call's error. Nothing extra goes to the cache: the answer is cached by `Q` as usual. **A stand-in** — `Q(..., fallback='stand-in')`, by default `config.llm_fallback = {'model': 'stand-in'}` (pairs may go both ways: a stand-in is never replaced in turn) — takes the model's place instead of the hook: the same request (prompt, type, reasoning effort, images, system) goes to the stand-in, and its answer is cached under the stand-in's name. That answer stays the answer to the request: the lookup is the model's key, then the stand-in's, then `llm_cache_fallback` — the model, back again, is not asked it anew, so a check repeated on every run keeps its verdict. Both out (their limits, no connection) — the hook, with `retry()` asking the model first, then the stand-in: whichever is back first answers, cached under its own name.
 
 LLM provider is configured through `config.llm`.
 

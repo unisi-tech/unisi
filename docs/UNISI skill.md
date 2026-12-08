@@ -139,7 +139,7 @@ several of these.
 | `llm` | `None` | LLM provider config — see §8 |
 | `llm_cache` | unset | Directory path — enables a persistent disk cache for `Q()`/`Qx()` |
 | `llm_cache_fallback` | unset | Models whose cached answer to the same request stands in on a miss — a model switch keeps what was computed (read only) |
-| `llm_fallback` | unset | `{model: stand-in}` — while the endpoint can't serve the model (429, no connection), `Q()` asks the stand-in, cached under its name |
+| `llm_fallback` | unset | `{model: stand-in}` — while the endpoint can't serve the model (429, no connection), `Q()` asks the stand-in, cached under its name; default of `Q(..., fallback=...)`, pairs both ways allowed |
 | `llm_cache_ttl` | `None` | Cache entry lifetime in seconds; `None` = never expires (no size limit: diskcache's default 1 GiB eviction is off) |
 | `temperature` | `0.0` | LLM sampling temperature |
 | `strict_schema` | `True` | Whether structured `Q()` calls request strict JSON-Schema enforcement (auto-falls back per-model if a provider rejects it) |
@@ -401,9 +401,9 @@ text   = await Qx("Free-form prompt, sent exactly as written")
 
 ```python
 Q(str_prompt, type_value=str, blank=True, extend=True, format=True,
-  images=None, *, model=None, reasoning=None, system=None, **format_vars) -> Any
+  images=None, *, model=None, reasoning=None, system=None, fallback=None, **format_vars) -> Any
 Qx(str_prompt, type_value=str, images=None, *,
-   model=None, reasoning=None, system=None) -> Any     # == Q(..., extend=False, format=False)
+   model=None, reasoning=None, system=None, fallback=None) -> Any     # == Q(..., extend=False, format=False)
 ```
 
 - `type_value` — expected type (`str`, `int`, `list[str]`, `dict(...)`,
@@ -435,8 +435,11 @@ Qx(str_prompt, type_value=str, images=None, *,
   the prompt: long rules shared by many calls go there, and Claude reads them
   from its prompt cache on later calls. `None` (default) — no system message,
   request and cache key unchanged; given — part of the cache key.
-- `model` / `reasoning` / `system` are parameters, so `{model}` / `{reasoning}` /
-  `{system}` can't be used as prompt placeholders — rename such placeholders.
+- `fallback` (keyword-only, both `Q` and `Qx`) — the stand-in model while the
+  endpoint can't serve `model` (429, no connection); `None` (default) →
+  `config.llm_fallback`'s stand-in of the model (see «Rate / usage limits»).
+- `model` / `reasoning` / `system` / `fallback` are parameters, so `{model}` / `{reasoning}` /
+  `{system}` / `{fallback}` can't be used as prompt placeholders — rename such placeholders.
 
 ```python
 tags  = await Qx(prompt, reasoning='low')                 # bulk step, cheaper
@@ -461,12 +464,13 @@ unisi < 0.7.13 (key without model/reasoning) are no longer hit.
 
 A 429 propagates as `openai.RateLimitError`, an unreachable endpoint as
 `openai.APIConnectionError` (`APITimeoutError` is its subclass) — unless the app sets
-`Unishare.llm_limit = async (exc, retry) -> response` (in a regular module, not
+`Unishare.llm_limit = async (exc, retry) -> what retry() returned` (in a regular module, not
 a per-user block): both go to it. `retry()` resends the same request, so the hook can wait out
-a usage window or a proxy restart with `retry()` as its probe and return the response, or raise.
-A model with a stand-in (`config.llm_fallback = {'gpt-x': 'claude-y'}`) skips the hook: `Q()` gives the same request
-to the stand-in (its cached answer first) and caches the answer under the stand-in's name; the stand-in's own 429 goes
-to the hook. No chains: `setup_llmrag()` rejects a stand-in with a stand-in of its own.
+a usage window or a proxy restart with `retry()` as its probe and return what `retry()` returned (opaque), or raise.
+A model with a stand-in (`Q(..., fallback='claude-y')`, default `config.llm_fallback = {'gpt-x': 'claude-y'}`, pairs
+both ways allowed) skips the hook: `Q()` gives the same request to the stand-in and caches the answer under the stand-in's
+name. That answer stays the request's answer (lookup: model's key, stand-in's key, `llm_cache_fallback`) — the model, back
+again, is not asked it anew. Both out — the hook, its `retry()` asks the model first, then the stand-in.
 
 ### Endpoint reachable? (`llm_unavailable`)
 
