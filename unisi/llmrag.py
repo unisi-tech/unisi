@@ -948,6 +948,7 @@ async def Q(
     reasoning: Any = None,
     system: str | None = None,
     fallback: str | None = None,
+    fallback_reasoning: Any = None,
     **format_vars,
 ) -> Any:
     """
@@ -1002,6 +1003,11 @@ async def Q(
                      the model (429, no connection). None (default) ->
                      config.llm_fallback's stand-in of the model, if any. See
                      the Note. Not a {fallback} placeholder either.
+        fallback_reasoning:
+                     the stand-in's reasoning effort (keyword-only), as
+                     `reasoning`: effort scales of different providers don't
+                     match. None (default) -> the same as the model's. Not a
+                     {fallback_reasoning} placeholder either.
         **format_vars:
                      named variables for substitution into str_prompt.
                      Unlike the original, ONLY explicitly passed values;
@@ -1061,23 +1067,25 @@ async def Q(
         format_vars=effective_format_vars,
     )
 
-    eff_model, eff_reasoning, eff_extra = _resolve_llm(model, reasoning)
-    # the model, then its stand-in — while the endpoint can't serve the model
-    models = [eff_model, *filter(None, [fallback or (getattr(Unishare, 'llm_fallback', None) or {}).get(eff_model)])]
+    # (model, effort, extra_body): the model, then its stand-in — while the endpoint can't serve the model
+    models = [_resolve_llm(model, reasoning)]
+    if spare := fallback or (getattr(Unishare, 'llm_fallback', None) or {}).get(models[0][0]):
+        models.append(_resolve_llm(spare, reasoning if fallback_reasoning is None else fallback_reasoning))
 
     cache: QueryCache | None = Unishare.llm_cache
     # Images and system are appended rather than always-present, so a call
     # without them keeps the exact cache key it always had — see the Note above.
     tail = (f':img:{_images_cache_key(images)}' if images else '') + (f':sys:{system}' if system else '')
-    key_for = lambda m: f'{_type_key(type_value)}:{final_prompt}:llm:{m.rsplit("/", 1)[-1]}:{eff_reasoning or "-"}{tail}'
+    key_for = lambda m, effort: f'{_type_key(type_value)}:{final_prompt}:llm:{m.rsplit("/", 1)[-1]}:{effort or "-"}{tail}'
 
     if cache is not None:
-        # The stand-in's answer (given while the model was out) is the answer to this request too.
-        # Then the same request answered by a model this one replaced (config.llm_cache_fallback),
-        # with the same reasoning effort: reused, not re-asked — a model switch would
+        # The stand-in's answer (given while the model was out, with its effort) is the answer to this
+        # request too. Then the same request answered by a model this one replaced (config.llm_cache_fallback),
+        # with the model's reasoning effort: reused, not re-asked — a model switch would
         # otherwise re-ask every check an app repeats on each run and get other answers.
         # Read only: the answer is not copied under this model's key.
-        keys = map(key_for, [*models, *(getattr(Unishare, 'llm_cache_fallback', None) or ())])
+        keys = [key_for(m, effort) for m, effort, _ in models] + [
+            key_for(m, models[0][1]) for m in getattr(Unishare, 'llm_cache_fallback', None) or ()]
         cached = next((c for key in keys if (c := cache.get(key)) is not None), None)
         if cached is not None:
             try:
@@ -1097,12 +1105,12 @@ async def Q(
                 pass
 
     async def ask() -> tuple[str, str]:
-        """(model, its answer): the first of models the endpoint serves now; all out — the last
+        """(cache key, answer) of the first of models the endpoint serves now; all out — the last
         one's error. A lone model waits in the llm_limit hook inside _call_llm, as always."""
-        for i, m in enumerate(models, 1):
+        for i, (m, effort, extra) in enumerate(models, 1):
             try:
-                return m, await _call_llm(final_prompt, type_value, images=images, model=m, extra_body=eff_extra,
-                                          system=system, wait=len(models) == 1)
+                return key_for(m, effort), await _call_llm(final_prompt, type_value, images=images, model=m,
+                                                           extra_body=extra, system=system, wait=len(models) == 1)
             except (_RateLimitError, _APIConnectionError):
                 if i == len(models):
                     raise
@@ -1118,7 +1126,7 @@ async def Q(
     result = _parse_response(content, type_value)  # raises on malformed — never reaches cache.set below
 
     if cache is not None:
-        cache.set(key_for(answered), content)
+        cache.set(answered, content)
 
     return result
 
@@ -1132,6 +1140,7 @@ async def Qx(
     reasoning: Any = None,
     system: str | None = None,
     fallback: str | None = None,
+    fallback_reasoning: Any = None,
 ) -> Any:
     """
     Calls the LLM without any formatting or identity prefix.
@@ -1140,10 +1149,10 @@ async def Qx(
     images: same optional image(s) Q() accepts — see its docstring for the
         full list of accepted forms (URL, data URI, local file path, raw
         bytes, or a manual dict). None (default) sends no image.
-    model / reasoning / system / fallback: optional, same as Q().
+    model / reasoning / system / fallback / fallback_reasoning: optional, same as Q().
     """
-    return await Q(str_prompt, type_value, format=False, extend=False, images=images,
-                   model=model, reasoning=reasoning, system=system, fallback=fallback)
+    return await Q(str_prompt, type_value, format=False, extend=False, images=images, model=model,
+                   reasoning=reasoning, system=system, fallback=fallback, fallback_reasoning=fallback_reasoning)
 
 
 # ---------------------------------------------------------------------------

@@ -401,9 +401,9 @@ text   = await Qx("Free-form prompt, sent exactly as written")
 
 ```python
 Q(str_prompt, type_value=str, blank=True, extend=True, format=True,
-  images=None, *, model=None, reasoning=None, system=None, fallback=None, **format_vars) -> Any
+  images=None, *, model=None, reasoning=None, system=None, fallback=None, fallback_reasoning=None, **format_vars) -> Any
 Qx(str_prompt, type_value=str, images=None, *,
-   model=None, reasoning=None, system=None, fallback=None) -> Any     # == Q(..., extend=False, format=False)
+   model=None, reasoning=None, system=None, fallback=None, fallback_reasoning=None) -> Any     # == Q(..., extend=False, format=False)
 ```
 
 - `type_value` — expected type (`str`, `int`, `list[str]`, `dict(...)`,
@@ -438,8 +438,10 @@ Qx(str_prompt, type_value=str, images=None, *,
 - `fallback` (keyword-only, both `Q` and `Qx`) — the stand-in model while the
   endpoint can't serve `model` (429, no connection); `None` (default) →
   `config.llm_fallback`'s stand-in of the model (see «Rate / usage limits»).
-- `model` / `reasoning` / `system` / `fallback` are parameters, so `{model}` / `{reasoning}` /
-  `{system}` / `{fallback}` can't be used as prompt placeholders — rename such placeholders.
+- `fallback_reasoning` (keyword-only, both) — the stand-in's effort, as `reasoning` (effort scales of
+  providers differ); `None` (default) → the same as the model's.
+- `model` / `reasoning` / `system` / `fallback` / `fallback_reasoning` are parameters, so `{model}` / `{reasoning}` /
+  `{system}` / `{fallback}` / `{fallback_reasoning}` can't be used as prompt placeholders — rename such placeholders.
 
 ```python
 tags  = await Qx(prompt, reasoning='low')                 # bulk step, cheaper
@@ -468,8 +470,8 @@ A 429 propagates as `openai.RateLimitError`, an unreachable endpoint as
 a per-user block): both go to it. `retry()` resends the same request, so the hook can wait out
 a usage window or a proxy restart with `retry()` as its probe and return what `retry()` returned (opaque), or raise.
 A model with a stand-in (`Q(..., fallback='claude-y')`, default `config.llm_fallback = {'gpt-x': 'claude-y'}`, pairs
-both ways allowed) skips the hook: `Q()` gives the same request to the stand-in and caches the answer under the stand-in's
-name. That answer stays the request's answer (lookup: model's key, stand-in's key, `llm_cache_fallback`) — the model, back
+both ways allowed) skips the hook: `Q()` gives the same request to the stand-in (with `fallback_reasoning`, default the
+model's effort) and caches the answer under the stand-in's name and effort. That answer stays the request's answer (lookup: model's key, stand-in's key, `llm_cache_fallback`) — the model, back
 again, is not asked it anew. Both out — the hook, its `retry()` asks the model first, then the stand-in.
 
 ### Endpoint reachable? (`llm_unavailable`)

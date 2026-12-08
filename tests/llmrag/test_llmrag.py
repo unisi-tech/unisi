@@ -978,6 +978,21 @@ class TestCallLLM:
         assert await llmrag.Qx('new check', model='main') == 'model' and fake_llm.calls[2]['model'] == 'main'
 
     @run_async
+    async def test_stand_in_has_its_own_effort(self, fake_llm, tmp_path):
+        Unishare.llm_cache = llmrag.QueryCache(str(tmp_path / 'cache'))
+        Unishare.llm_fallback = {'main': 'spare'}
+        fake_llm.responses = ['-', 'spare high', '-', 'spare medium']
+        fake_llm.errors = {0: FakeRateLimitError(), 2: FakeRateLimitError()}
+        # шкалы effort разных точек не совпадают: у замены свой; ответ — в кэше под её именем и effort
+        assert await llmrag.Qx('check', model='main', reasoning='medium', fallback_reasoning='high') == 'spare high'
+        assert [c['extra_body'] for c in fake_llm.calls] == [{'reasoning': {'effort': 'medium'}}, {'reasoning': {'effort': 'high'}}]
+        assert await llmrag.Qx('check', model='main', reasoning='medium', fallback_reasoning='high') == 'spare high'
+        assert len(fake_llm.calls) == 2
+        # без своего — effort модели: другой ключ, вызов заново
+        assert await llmrag.Qx('check', model='main', reasoning='medium') == 'spare medium'
+        assert fake_llm.calls[3]['extra_body'] == {'reasoning': {'effort': 'medium'}}
+
+    @run_async
     async def test_both_out_the_probe_asks_the_model_first(self, fake_llm, tmp_path):
         Unishare.llm_cache = llmrag.QueryCache(str(tmp_path / 'cache'))
         Unishare.llm_fallback = {'a': 'b', 'b': 'a'}                  # пары в обе стороны: замену не заменяют дальше
