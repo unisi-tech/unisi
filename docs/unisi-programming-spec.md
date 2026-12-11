@@ -401,8 +401,10 @@ Every unit below, and every `Block`, also accepts a `tooltip` kwarg — a hint f
 - `Chat(name, messages?, changed?, mic?, placeholder?, scale?)` — a conversation (a person and an agent, an LLM, other people). `value` is
   the list of its messages, each a dict: `text` — Markdown as GitHub shows it (headings, lists, tables, code; HTML in it too, so
   colours and sizes of letters), `sent` — `True` for the user's own (on the right, in the accent colour), `note` — `True` for a
-  side line (small, without a bubble: what the other side is doing), `name`, `stamp`, `options` — answers the user can press.
-  A picture of the Markdown (`![](/web/a.jpg)`) is shown as a picture that opens itself in a new tab, a link opens in a new tab.
+  side line (small, without a bubble: what the other side is doing), `name`, `stamp`, `options` — answers the user can press,
+  `reply` — a card: the message stands out among the others (the accent tint and a bar at its left), and its comment button puts
+  this text (a reference to the card, «On remark 1a2b: ») into the input, a line of its own after what is typed, and focuses
+  the input — the user writes on about the card; nothing is sent until he sends it. A picture of the Markdown (`![](/web/a.jpg)`) is shown as a picture that opens itself in a new tab, a link opens in a new tab.
   `chat.post(text, **fields)` adds a message at the end and returns it. At the bottom is the input of the user: Enter sends,
   Shift+Enter is a new line, `mic=True` a microphone (as at `TextArea`), files are dropped on the chat, pasted or picked by
   the clip button — each is uploaded at once (the `POST /` of the uploaders, under a unique name: `<ms>-<n>-<name>` in

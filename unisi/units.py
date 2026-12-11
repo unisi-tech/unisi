@@ -356,7 +356,8 @@ class HTML(Unit):
 class Chat(Unit):
     '''A conversation. value -- its messages, each a dict: text (Markdown, HTML in it too: colours, pictures),
     sent (True: the user's own, on the right), note (True: a side line, small and without a bubble), name, stamp,
-    options (answers the user can press). What the user sends -- typed or dictated text, files dropped on the chat,
+    options (answers the user can press), reply (a card: the message stands out, and its button puts this text -- a reference
+    to the card -- into the input, for the user to write on about it). What the user sends -- typed or dictated text, files dropped on the chat,
     pasted or picked (uploaded into upload_dir: their paths), a pressed option -- comes to `changed` as
     {'text': str, 'files': [path]}; with no handler it becomes his message.'''
     def __init__(self, name, value = None, changed = None, **kwargs):
