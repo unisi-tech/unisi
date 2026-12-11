@@ -435,10 +435,12 @@ Every unit below, and every `Block`, also accepts a `tooltip` kwarg — a hint f
   the bars of `object-fit: contain`), so it holds for any player size and on full screen; `plate` —
   opacity of the black window (0 — none); `size` of a line — % of the box height; `text` — where the
   lines are, % of the box (default the whole box); `justify` — `left` | `center` | `right`; `picture` —
-  `{url, box}`, box in % of the box. On pause a window is moved by its body (within the frame) and
-  resized by its corners (in proportion, the opposite corner stays); on release the client sends
-  `modify` with `{id, box}` to the unit's `modify` handler (`Video(..., modify = handler)`) and keeps the
-  window there until the server sends `captions` again. As with any `modify`, the server does not echo
+  `{url, box}`, box in % of the box. On pause a window is moved by its body (within the frame),
+  resized by its corners (in proportion, the opposite corner stays; while the button is down the
+  resize or move arrow holds on the whole page) and by the wheel over it (round its middle, 5 % a
+  notch); on release, or when the wheel has rested 0.4 s, the client sends `modify` with `{id, box}`
+  to the unit's `modify` handler (`Video(..., modify = handler)`) and keeps the window there until
+  the server sends `captions` again. As with any `modify`, the server does not echo
   changes of the unit itself: the handler returns the player to send its new `captions`. While playing,
   captions take no mouse (a click pauses as before).
   Colors follow the theme tokens of the client
