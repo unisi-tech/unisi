@@ -429,6 +429,18 @@ Every unit below, and every `Block`, also accepts a `tooltip` kwarg — a hint f
   the button must be in the same block. Space plays and pauses; keys belong to an open dialog or a
   text field. Server dialogs and notifications appear over the full-screen player (Quasar
   AppFullscreen); Esc closes the dialog, not the full screen (Chrome Keyboard Lock; a long Esc exits).
+  `captions = [{id, start, end, box: [x, y, w, h], plate, lines: [{text, size}], text?, font, bold,
+  caps, color, justify, picture?}]` (optional): windows with text over the frame, seen from `start` to
+  `end` (seconds of the stream). `box` is in % of the frame (the picture inside the element, without
+  the bars of `object-fit: contain`), so it holds for any player size and on full screen; `plate` —
+  opacity of the black window (0 — none); `size` of a line — % of the box height; `text` — where the
+  lines are, % of the box (default the whole box); `justify` — `left` | `center` | `right`; `picture` —
+  `{url, box}`, box in % of the box. On pause a window is moved by its body (within the frame) and
+  resized by its corners (in proportion, the opposite corner stays); on release the client sends
+  `modify` with `{id, box}` to the unit's `modify` handler (`Video(..., modify = handler)`) and keeps the
+  window there until the server sends `captions` again. As with any `modify`, the server does not echo
+  changes of the unit itself: the handler returns the player to send its new `captions`. While playing,
+  captions take no mouse (a click pauses as before).
   Colors follow the theme tokens of the client
 - `Sound(name, value = {'url': str, "position": float, "play": bool, "volume": Number}, handler?)`
 - `Graph(name, value?, changed?, nodes=[], edges=[])`

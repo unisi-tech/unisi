@@ -872,6 +872,24 @@ class TestVideo:
         v1.fragments.append({'start': 0, 'end': 1})
         assert v2.fragments == []
 
+    def test_captions_go_to_the_client_and_modify_to_its_handler(self):
+        """captions — окна с текстом над кадром — уходят клиенту как есть; окно, сдвинутое мышью, приходит событием modify
+        к обработчику юнита (spec §11, Video)."""
+        import asyncio, json
+        from unisi.common import ReceivedMessage, toJson
+        from unisi.users import User
+        got = []
+        cap = {'id': 't1', 'start': 3, 'end': 6, 'box': [60, 80, 30, 8], 'plate': 0.5,
+               'lines': [{'text': 'UNISI Tech', 'size': 60}]}
+        v = Video('clip', {'position': 0}, fragments=[], captions=[cap], modify=lambda unit, value: got.append(value) or unit)
+        sent = json.loads(toJson(v))
+        assert sent['captions'] == [cap] and sent['modify'] is True      # клиент знает, что окна можно двигать
+        user = User.__new__(User)
+        user.handlers, user.touched_units = {}, set()
+        value = {'id': 't1', 'box': [70, 90, 30, 8]}
+        result = asyncio.run(user.process_element(v, ReceivedMessage({'path': ['clip', 'B'], 'event': 'modify', 'value': value})))
+        assert got == [value] and result is v
+
 
 # ──────────────────────────────────────────────────────────────────────── #
 #  Sound                                                                   #
