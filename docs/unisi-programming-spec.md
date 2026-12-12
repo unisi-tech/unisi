@@ -1173,6 +1173,10 @@ claude mcp add --transport http app 'http://localhost:8000/mcp?session=<id>'
   | `ui_dialog(command=None)` | the open dialog answered (`None` — closed without a command, as by Esc); the person's views close it |
   | `code_hold(on)` | the agent's hold of hot reload while it edits the app's files (below) |
 
+  A unit is found by its name — in the open dialog first, then in the screen's blocks, then in the toolbar. A block and
+  a unit in it may share a name: the tools take the unit. A block (a dialog) by its name alone — `ui_get` gives it
+  whole; `ui_set` and `ui_push` refuse it: a block takes no value.
+
 - **App tools.** `tools = [fn, ...]` in a screen module: functions of that user's module instance, like handlers
   (`user` is theirs). The input schema comes from the parameter hints — the types of `Q` (§15); no hint — any JSON
   value; a parameter with a default is optional. The description is the docstring. The result (any JSON-serializable

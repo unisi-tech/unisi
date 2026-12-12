@@ -135,25 +135,30 @@ def _tops(user, module):
     return [*([user.active_dialog] if user.active_dialog else []), *flatten(module.screen.blocks)]
 
 
-def _find(user, module, name):
-    """The unit `name` of the screen (of the dialog open in the session first) and its path, as a page addresses it."""
+def _find(user, module, name, whole = True):
+    """The unit `name` of the screen (of the dialog open in the session first) and its path, as a page addresses it. A block
+    and a unit in it may share a name: the unit goes first; a block (the dialog) itself -- only whole (ui_get): it takes
+    no value, and one set on it would make its units a string."""
+    blocks = []
     def walk(items, path):
         for u in flatten(items):
-            if getattr(u, 'name', None) == name:
+            if getattr(u, 'type', None) in ('block', 'dialog'):
+                if u.name == name:
+                    blocks.append((u, [name, *path]))
+                if found := walk(u.value, [u.name, *path]):
+                    return found
+            elif getattr(u, 'name', None) == name:
                 return u, [name, *path]
-            if getattr(u, 'type', None) == 'block' and (found := walk(u.value, [u.name, *path])):
-                return found
-    for top in _tops(user, module):
-        if found := (top, [name]) if top.name == name else walk(top.value, [top.name]):
-            return found
-    for u in module.screen.toolbar:
-        if u.name == name:
-            return u, [name, 'toolbar']
-    raise ValueError(f'No unit "{name}" on the screen {module.screen.name}')
+    if found := walk(_tops(user, module), []) or next(((u, [name, 'toolbar']) for u in module.screen.toolbar if u.name == name), None):
+        return found
+    if blocks and whole:
+        return blocks[0]
+    raise ValueError(f'"{name}" of the screen {module.screen.name} is a block: it takes no value' if blocks else
+                     f'No unit "{name}" on the screen {module.screen.name}')
 
 
 async def _act(user, screen, name, value):
-    unit, path = _find(user, _screen(user, screen), name)
+    unit, path = _find(user, _screen(user, screen), name, whole = False)
     result = await user.process_element(unit, ReceivedMessage({'path': path, 'event': 'changed', 'value': value}))
     if isinstance(result, Dialog):
         user.active_dialog = result

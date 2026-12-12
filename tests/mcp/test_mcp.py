@@ -97,6 +97,23 @@ async def test_ui_view_and_ui_get(rpc, live):
     assert {"name": "Agent", "current": True} in screens and {"name": "Plain", "current": False} in screens
 
 
+async def test_a_unit_goes_before_a_block_of_its_name(rpc, live):
+    """A block and a unit in it may share a name: the tools take the unit -- a value set on the block (a select
+    «Chapter» in the block «Chapter») made the block's units a string, and its units were gone from the screen. A block
+    alone by its name: ui_get gives it whole, ui_set and ui_push refuse it."""
+    session = live[0]
+    answer = json.loads(text(await call(rpc, session, "ui_set", unit="Field", value="y", screen="Plain")))
+    assert "Field" in answer["changed"]
+    plain = json.loads(text(await call(rpc, session, "ui_view", screen="Plain")))
+    assert plain["blocks"] == [{"name": "Field", "type": "block", "units": [{"name": "Field", "type": "string", "value": "y"}]}]
+    assert json.loads(text(await call(rpc, session, "ui_get", unit="Field", screen="Plain")))["type"] == "string"
+    assert json.loads(text(await call(rpc, session, "ui_get", unit="Main")))["type"] == "block"
+    for tool, args in (("ui_set", {"unit": "Main", "value": "x"}), ("ui_push", {"button": "Main"})):
+        answer = await call(rpc, session, tool, **args)
+        assert answer["result"]["isError"] is True and "block" in text(answer)
+    assert [u["name"] for u in json.loads(text(await call(rpc, session, "ui_view")))["blocks"][0]["units"]][:2] == ["Note", "Count"]
+
+
 async def test_a_dialog_goes_after_its_units_and_ui_dialog_answers_it(rpc, live):
     session, root, root_sent, view, view_sent = live
     answer = json.loads(text(await call(rpc, session, "ui_push", button="Ask")))
