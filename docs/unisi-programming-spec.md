@@ -544,6 +544,22 @@ Common table options:
   `{value, delta, cell}` and does not select the row. For flag columns:
   `Table("Chapters", headers=["id", "Ignored"], rows=[["2.1", False]], toggles=True)`
   plus a `modify` handler (or `@handle(table, 'modify')`) that applies the flag.
+- `editing=True` — edit mode (the edit button of the table switches it; `edit=False` hides the
+  button, the mode stays as the server sets it): a click on a cell puts its editor into the cell — a
+  text field, or the list of the `complete` handler, open at once — and selects the row; in an editable
+  table a click on a selected row keeps it selected. The edited row is the one clicked last while it is
+  selected: with several rows selected a change goes with the clicked row (`modify` gets `{value,
+  delta, cell}` of it; `table.value` already holds it), the handler applies it to the other selected
+  rows if it wants to. Escape leaves edit mode.
+- `edit=False` with `editing=True` and `complete` — cells that pick from a list, nothing else is
+  edited: a click asks `complete(table, ['', [row, col]])`; a cell with options opens the list (its
+  row is selected and stays so, in multi-select mode it joins the selection), a cell without them is a
+  plain click on the row (toggles its selection, no editor). A pick sends `modify` even when it equals
+  the value of the cell — the rows selected with it may hold others; the list closes with its editor, the
+  next click on the cell opens it anew; Escape closes the editor and edit mode stays. For a choice
+  column: `Table("Clips", headers=["Scene", "Active"], editing=True, edit=False, complete=choices,
+  modify=set_active)` with `def choices(table, value): _, (row, col) = value; return GENERATORS if
+  table.headers[col] == "Active" else []`.
 - `append`, `modify`, `delete`, `complete`, `update` handlers
 
 `max_column_length` is a plain attribute like `dense`/`editing` — the
