@@ -698,3 +698,17 @@ class TestEnsureScreen:
         user = make_user("beta")  # order=1
         user.ensure_screen("alpha.py")  # order=0, should sort BEFORE beta
         assert [s.screen.order for s in user.screens] == sorted(s.screen.order for s in user.screens)
+
+    def test_the_screen_of_a_view_is_compiled_by_the_first_view(self, make_user):
+        """A compile binds every block of the session to its compiler, and what the app keeps in the user its blocks
+        ran with a view has not: vidcreator's Editor screen, opened anew in a second tab after a hot reload, rebound the
+        blocks to that tab and found no user.video_gen (2026-12-14)."""
+        from unisi.users import User
+        root = make_user("alpha")
+        view = User(root.session, share = root)
+        view.screens = list(root.screens)               # as a hot reload hands them over (reloader.show_reloaded)
+        module = view.ensure_screen("uses_block.py")
+        widget = view.modules["blocks.widget"]
+        assert module.user is widget.user is widget.importing_user is root
+        assert module in root.screens and module in view.screens and root.modules["blocks.widget"] is widget
+        assert view.ensure_screen("UsesBlock") is module

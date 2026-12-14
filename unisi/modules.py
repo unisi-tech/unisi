@@ -267,6 +267,17 @@ class ModulesMixin:
         info = self._screen_info(name)
         if not info:
             return None
+        first = self.reflections[0] if getattr(self, 'reflections', None) else self
+        if first is not self:
+            # a view of a shared session compiles nothing: a compile binds every block of the session to its compiler
+            # (_capture_modules), and what the app keeps in the user its blocks ran with (vidcreator: user.video_gen) a
+            # view has not -- its screen is compiled by the first view, as a hot reload's is (reloader.live_view)
+            module = first.ensure_screen(name)
+            self.modules = dict(first.modules)
+            if module not in self.screens:
+                self.screens.append(module)
+                self.screens.sort(key=lambda item: item.screen.order)
+            return module
 
         module = self.load_screen(info.file)
         self.screens.append(module)

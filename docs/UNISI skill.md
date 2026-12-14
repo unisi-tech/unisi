@@ -688,6 +688,11 @@ connection.
   of `register_changed_unit`, the answering view gathers the changes of all of
   them (`user.session_changes`) and the others get those of their own screen
   (`user.share_units`, from `reflect`).
+  A view compiles no screen: one it opens that the session has not loaded yet
+  (navigation, or anew after a hot reload) is compiled by its first view and
+  handed to it (`ensure_screen`). A compile binds every block of the session to
+  its compiler (`_capture_modules`), and what the app keeps in the user its
+  blocks ran with (vidcreator: `user.video_gen`) a view has not.
 - **`mirror = True`** — every new anonymous connection starts as a reflection
   of the most recently connected user (`User.last_user`), but always on that
   user's *first* screen (`screens[0]`), not wherever that user currently is —
