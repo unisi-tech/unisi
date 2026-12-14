@@ -83,6 +83,14 @@ def make_user(request):
     elif config.share and config.session:
         # the app's fixed session: a page without ?session= joins it while it lives -- not a second user of it
         root = Unishare.sessions.get(session, None)
+    if root and all(getattr(view, 'gone', False) for view in root.reflections or [root]):
+        # background work outlived every page of the session (User.forget): the page takes its user over, as it does the
+        # agent's -- not one more view of it, which got the progress window and dialogs, while the rest the work sends
+        # (its result at the end, the units it changes) went to the page that was gone (vidcreator, 2026-12-14)
+        root.gone = False
+        session_registry.opened(session, root)
+        root.monitor(session)
+        return root, root.screens
     if root:
         # Don't overwrite Unishare.sessions[session] (register=False): it must keep pointing
         # at `root`, the stable session every future share='session' lookup

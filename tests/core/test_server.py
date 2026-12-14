@@ -20,7 +20,7 @@ import pytest
 from aiohttp.test_utils import make_mocked_request
 
 import unisi.server as server_mod
-from unisi.common import Message, ReceivedMessage, Unishare, toJson
+from unisi.common import Info, Message, ReceivedMessage, Unishare, toJson
 from unisi.users import User
 
 
@@ -615,11 +615,12 @@ class TestWebsocketHandler:
                 assert clicked == ["Cancel"]
 
     @pytest.mark.asyncio
-    async def test_work_keeps_its_session_when_the_page_is_gone_and_a_page_that_comes_joins_it(
+    async def test_work_keeps_its_session_when_the_page_is_gone_and_a_page_that_comes_takes_it_over(
         self, app_client, monkeypatch, clean_state
     ):
-        # the page of a long job went (sleep, network) while the job goes on in its user: a page that comes is
-        # one more view of that user -- the window and its commands -- not a new user that knows nothing of the
+        # the page of a long job went (sleep, network) while the job goes on in its user: a page that comes takes
+        # that user over -- the window, its commands and what the job sends itself (its result: as one more view the
+        # page got the window but not the result, vidcreator 2026-12-14) -- not a new user that knows nothing of the
         # job (and starts it a second time); the job closing its window forgets the session nobody shows
         clicked = []
 
@@ -650,8 +651,10 @@ class TestWebsocketHandler:
             await ws2.send_json({"path": ["Cancel", "progress"], "event": "changed", "value": None})
             await ws2.receive()
             assert clicked == ["Cancel"]
-            view = next(u for u in root.reflections if u is not root)
-        await gone(view)
+            await root.send(Info("Rendering: cancelled"))
+            assert (await ws2.receive_json(timeout=5))["value"] == "Rendering: cancelled"
+            assert root.reflections == []
+        await gone(root)
         assert Unishare.sessions["progress-3"] is root
         await root.progress(None)
         assert "progress-3" not in Unishare.sessions

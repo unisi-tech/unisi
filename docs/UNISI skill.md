@@ -325,9 +325,14 @@ future the callback resolves. A `Dialog` merely *sent* from a task has no
 `active_dialog`, and its buttons do nothing. The job outlives its page (the
 tab slept, the network dropped): while its window with commands is open the
 session is not forgotten (`User.forget`), and with `share` a page that comes
-joins the job's user as a view — the window, working buttons, the same module
-state (a "running" flag of the app) — instead of a fresh user that would show
-nothing and start the job a second time (vidcreator, 2026-12-05).
+takes the job's user over (`server.make_user`) — the window, working buttons,
+the same module state (a "running" flag of the app) and what the job sends with
+`user.send` (its result at the end) — instead of a fresh user that would show
+nothing and start the job a second time (vidcreator, 2026-12-05). Not a view of
+it: a view gets the window and dialogs, but `user.send` of the job still goes to
+the page that is gone — the result of a 13-hour run was lost (vidcreator,
+2026-12-14). A page that comes while another page of the session is open is a
+view, as always.
 
 ### CPU-bound / blocking work — do not call it inline
 

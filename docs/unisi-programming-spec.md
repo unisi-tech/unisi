@@ -307,7 +307,8 @@ Common helper methods:
   A window with commands reports background work (an `asyncio` task started by a handler), so the client
   keeps it open across other responses until `progress(None)` or a progress without commands.
   Such work keeps its session after the last page of it is gone (`User.forget`): with `config.share` a page
-  that comes joins the user of the work as one more view -- the window and its commands --, not a new user
+  that comes takes the user of the work over -- the window, its commands and what the work sends itself
+  (`user.send`: its result at the end, which one more view of the user would not get) --, not a new user
   that knows nothing of it (and would start it a second time); closing the window forgets the session that
   no page shows.
 
