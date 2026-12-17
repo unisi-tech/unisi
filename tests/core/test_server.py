@@ -802,9 +802,10 @@ class TestStart:
         monkeypatch.chdir(tmp_path)
         calls = {}
 
-        def fake_run_app(app, port=None):
+        def fake_run_app(app, port=None, print=None):
             calls["app"] = app
             calls["port"] = port
+            calls["print"] = print
 
         def fake_run_tests(user):
             calls["run_tests_user"] = user
@@ -881,6 +882,24 @@ class TestStart:
 
         assert "/one" in first_paths and "/one" not in second_paths
         assert "/two" in second_paths
+
+    @pytest.mark.asyncio
+    async def test_the_start_banner_names_localhost(self, no_op_start, capsys):
+        """aiohttp names a server on every interface http://0.0.0.0:<port>,
+        and its start banner is the link people open -- but a browser gives
+        the microphone and the camera only to a secure origin, which
+        localhost is and 0.0.0.0 is not: vidcreator's dictation answered
+        `not-allowed` once the app was opened by that link (2026-12-16).
+        """
+        from aiohttp import web as aioweb
+
+        server_mod.start()
+        runner = aioweb.AppRunner(aioweb.Application())
+        await runner.setup()
+        name = aioweb.TCPSite(runner, port=8000).name    # as run_app names its site
+        await runner.cleanup()
+        no_op_start["print"](f"======== Running on {name} ========")
+        assert "Running on http://localhost:8000 =" in capsys.readouterr().out
 
     def test_warns_when_web_client_is_misconfigured(self, no_op_start, monkeypatch, capsys):
         """start() wires warn_if_web_client_misconfigured() in -- see

@@ -854,6 +854,7 @@ async def smoke_check():
 | Use `{model}` / `{reasoning}` as prompt placeholders | they are `Q()`/`Qx()` parameters (per-call overrides), not format variables — rename the placeholder (§8) |
 | Assume the persist DB schema has a `user_id` column | it doesn't — one SQLite file per session already provides that isolation (§9) |
 | Assume a custom `web_client` must ship every bundled asset (favicon, fonts...) | it doesn't — anything it's missing transparently falls back to the bundled client (§15) |
+| Open the app at `http://0.0.0.0:8000` or a LAN address and expect `mic`, Voice Mate or the camera to work | the browser refuses them (`Microphone: not-allowed`) anywhere but a secure origin — open `http://localhost:8000`, as the start banner names it (spec §2) |
 | Try to serve custom content at `/default` | reserved — always resolves against the bundled client regardless of `config.web_client` (§15) |
 
 ---

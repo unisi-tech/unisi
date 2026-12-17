@@ -26,6 +26,10 @@ import unisi
 unisi.start()
 ```
 
+The server listens on every interface; its start banner names `http://localhost:<port>` — open the app by it. A
+browser gives the microphone (`mic`, Voice Mate) and the camera only to a secure origin: `localhost`, `127.0.0.1`
+or https. At `http://0.0.0.0:<port>` and at a LAN address over http they answer `not-allowed` without asking.
+
 ## 3. Runtime Configuration (`config.py`)
 
 Supported keys (from defaults in `unisi/utils.py`):
@@ -390,7 +394,8 @@ Every unit below, and every `Block`, also accepts a `tooltip` kwarg — a hint f
     the server as an ordinary `changed`, exactly like typing; no voice commands (unlike Voice Mate in the header),
     so it works inside a `Dialog` too. One field listens at a time; it stops on a second click, when another field
     starts, when the field goes away (its dialog closed) and on a microphone error (reported). No button where the
-    browser has no speech recognition (Firefox) or the field is read-only (`edit=False`). Client only: `mic` is a
+    browser has no speech recognition (Firefox) or the field is read-only (`edit=False`). `Microphone: not-allowed`
+    — the browser refused: the page is not at a secure origin (§2) or the site's microphone is blocked. Client only: `mic` is a
     plain unit attribute. `mic='on'` is the same button with the field already listening as soon as it appears —
     for a dialog opened to dictate. A button pressed while a field listens (Enter in a dialog too) ends the dictation
     and acts once the last phrase has reached the server (at most 2 s later): what was just said is not lost.

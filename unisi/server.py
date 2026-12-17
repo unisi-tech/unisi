@@ -492,4 +492,8 @@ def start(user_type = User, http_handlers = None):
     app = web.Application()
     app.add_routes(server_handlers)    
     fix_app_root()
-    web.run_app(app, port = config.port)
+    # the start banner is the link people open: it names localhost, not
+    # aiohttp's 0.0.0.0 (every interface) -- a browser gives the microphone
+    # (dictation, Voice Mate) and the camera only to a secure origin, which
+    # localhost is and 0.0.0.0 is not
+    web.run_app(app, port = config.port, print = lambda text: print(text.replace('0.0.0.0', 'localhost')))
