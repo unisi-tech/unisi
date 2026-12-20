@@ -452,7 +452,9 @@ Every unit below, and every `Block`, also accepts a `tooltip` kwarg — a hint f
   changes of the unit itself: the handler returns the player to send its new `captions`. While playing,
   captions take no mouse (a click pauses as before).
   Colors follow the theme tokens of the client
-- `Sound(name, value = {'url': str, "position": float, "play": bool, "volume": Number}, handler?)`
+- `Sound(name, value = {'url': str, "position": float, "play": bool, "volume": Number}, handler?)` — `volume` 0–100 (0–1 is
+  read as a share); above 100, up to 400, the sound plays louder than its file: the client puts a Web Audio gain on top of the
+  element (made once, on the first such volume); the volume slider of the element goes to 100
 - `Graph(name, value?, changed?, nodes=[], edges=[])`
 - `Net(name, ...)` (graph of screen/block/unit topology)
 
