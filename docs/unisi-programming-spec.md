@@ -976,6 +976,7 @@ table = Table("Persons", llm={"Date of birth": "Name", "Occupation": True}, ...)
 ### 15.2 Explicit queries
 
 `Q(prompt, type_value=..., images=None, *, model=None, reasoning=None, system=None, fallback=None, fallback_reasoning=None, **format_vars)` returns an awaitable with typed JSON validation.
+The answer is checked against `type_value` before it is returned or cached; a field typed `float` (JSON "number") also takes a whole number, which `json.loads` gives as `int` (`{"shift": 0}`), while a field typed `int` takes neither a float nor a bool.
 
 ```python
 country_info = await Q(

@@ -459,7 +459,8 @@ draft = await Q(prompt, model='openai/gpt-6-luna-mini')    # other model, same e
 Set `config.llm_cache = '<directory>'` (+ optional `config.llm_cache_ttl`) to
 persist successful `Q()`/`Qx()` results across restarts via `diskcache`. A
 malformed/invalid response is never written to the cache, so a bad answer
-can't get "stuck" there forever. The key includes the expected type, the final
+can't get "stuck" there forever (a `float` field takes a whole number too:
+`json.loads` gives `0` as `int`). The key includes the expected type, the final
 prompt, the effective **model** and **reasoning effort** (and the images, if
 any): switching the model or `reasoning` — per call or in `config.py` — is a
 cache miss, never a replay of another configuration's answer. The model is

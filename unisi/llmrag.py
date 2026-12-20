@@ -327,7 +327,10 @@ def _validate_against_type(value: Any, type_value: Any) -> None:
             # (non-bool) int is required when t is specifically `int`;
             # t is bool / t is float are unaffected (isinstance(True,
             # float) is already False, so that direction was never broken).
-            valid = isinstance(v, t) and (t is not int or type(v) is not bool)
+            # A `float` field is JSON "number" in the schema, and json.loads
+            # gives a whole number (`0`, `5`) as int: an int (not a bool)
+            # satisfies it — vidcreator's sound remark failed on `"shift": 0`.
+            valid = (isinstance(v, t) or t is float and type(v) is int) and (t is not int or type(v) is not bool)
             if not valid:
                 raise ValueError(f"{path}: expected {t.__name__}, got {type(v).__name__}")
             return

@@ -334,6 +334,14 @@ class TestValidateAgainstType:
         llmrag._validate_against_type(True, bool)
         llmrag._validate_against_type(False, bool)
 
+    def test_whole_number_accepted_where_float_expected(self):
+        # A float field is JSON "number"; json.loads gives `0` as int —
+        # an LLM answering {"shift": 0} is a valid answer, not a malformed one.
+        llmrag._validate_against_type(0, float)
+        llmrag._validate_against_type({'shift': 5, 'gain': -2.5}, {'shift': float, 'gain': float})
+        with pytest.raises(ValueError, match=r'\$: expected int, got float'):
+            llmrag._validate_against_type(2.5, int)
+
     def test_float_still_rejects_bool(self):
         # Unaffected by the fix — isinstance(True, float) was already
         # False, this direction was never broken.
