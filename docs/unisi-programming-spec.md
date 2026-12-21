@@ -430,7 +430,8 @@ Every unit below, and every `Block`, also accepts a `tooltip` kwarg — a hint f
   at the server's request: `value["play"] = True` on load or later, including while the video
   is still loading (`"play": False` sent while loading cancels it). `position` is on the
   timeline of the fragments: a fragment whose `end` lies beyond its media stops at the media
-  end, which counts as the fragment's `end` (the stream ends at the sum of the fragment lengths)
+  end, which counts as the fragment's `end` (the stream ends at the sum of the fragment lengths).
+  Under its buttons the player shows the file name of the fragment being played (the last part of `url`, without the query).
   `keys = {key: button name}` (optional, e.g. `{'Enter': 'Add remark', '-': '_Ignore'}`; key —
   `KeyboardEvent.key`): on full screen the player shows these buttons of its block (their icon and
   tooltip, with the key) and the key presses the button — the same `changed` message as its click, so
