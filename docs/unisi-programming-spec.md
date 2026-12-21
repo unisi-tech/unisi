@@ -1089,7 +1089,7 @@ Steps 1–3 all apply the same traversal protection as the original webpath look
 scripts by hashed names. A page left open while the server was restarted shows **Reconnect**; the bundled client then asks
 the server for `index.html` first and, when it names other scripts than the page runs, reloads the page instead of
 reconnecting it — otherwise the old code would go on (a unit of a type it does not know, a new `Chat` say, drawn as a
-button).
+button). While the server does not answer, each attempt ends in the red notification «Connection attempt failed!».
 
 **Startup validation.** `start()` calls `warn_if_web_client_misconfigured()`, which prints a warning (not a hard failure) if `config.web_client` is set but has no `index.html` at its root. A misconfigured `web_client` degrades gracefully rather than breaking the app: every lookup against it simply misses, so `/` ends up served entirely by the bundled client via the step-3 fallback until the path is fixed.
 
