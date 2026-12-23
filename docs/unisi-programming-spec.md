@@ -581,7 +581,9 @@ do not need; its texts are cut with `"..."` where the column ends, so a
 table stretched by the user shows more of them, and the whole value is in
 a hover pop-up. An array-valued cell that would render longer than this
 collapses to `"array[N]..."` (`N` = its element count), again with the
-full value on hover. A custom `config.web_client` (§15 of `UNISI
+full value on hover. A shorter value has the pop-up as well while a part of
+it is out of sight (the table is wider than its block and scrolls, or the
+column cuts the text). A custom `config.web_client` (§15 of `UNISI
 skill.md`) is free to ignore `max_column_length` entirely or interpret it
 differently — nothing about the wire protocol depends on it.
 
