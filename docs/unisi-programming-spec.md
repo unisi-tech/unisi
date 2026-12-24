@@ -437,6 +437,8 @@ Every unit below, and every `Block`, also accepts a `tooltip` kwarg — a hint f
   timeline of the fragments: a fragment whose `end` lies beyond its media stops at the media
   end, which counts as the fragment's `end` (the stream ends at the sum of the fragment lengths).
   Under its buttons the player shows the file name of the fragment being played (the last part of `url`, without the query).
+  The next fragment is loaded beforehand and started hidden just before the cut, by the time its picture takes to move after
+  `play()` (measured at each cut), so the picture does not stand still between fragments.
   While the mouse is over the timeline, a box above it tells what is under the pointer — the place a click goes to: the time
   in the stream, the number of the fragment, the seconds into it and its length, its file name.
   `keys = {key: button name}` (optional, e.g. `{'Enter': 'Add remark', '-': '_Ignore'}`; key —
