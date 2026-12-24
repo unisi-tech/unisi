@@ -432,6 +432,8 @@ Every unit below, and every `Block`, also accepts a `tooltip` kwarg — a hint f
   timeline of the fragments: a fragment whose `end` lies beyond its media stops at the media
   end, which counts as the fragment's `end` (the stream ends at the sum of the fragment lengths).
   Under its buttons the player shows the file name of the fragment being played (the last part of `url`, without the query).
+  While the mouse is over the timeline, a box above it tells what is under the pointer — the place a click goes to: the time
+  in the stream, the number of the fragment, the seconds into it and its length, its file name.
   `keys = {key: button name}` (optional, e.g. `{'Enter': 'Add remark', '-': '_Ignore'}`; key —
   `KeyboardEvent.key`): on full screen the player shows these buttons of its block (their icon and
   tooltip, with the key) and the key presses the button — the same `changed` message as its click, so
@@ -477,7 +479,9 @@ def message_selected(messages, value):
 The bundled client (`uniqua`) tints a marked element, block or table row and scrolls it into
 view if it is out of sight: an element or a block when its mark turns on; a table whenever it
 is (re)sent with linked rows — instead of jumping back to the top, as a resent table otherwise
-does. Unlike `active` (§14.2) the mark means nothing to the server. Not to be confused with
+does. A table that has just appeared (its screen is opened) is shown at its linked row, or, with none,
+at its selected one (`value`): a row out of sight is put in the middle; only the table scrolls, not the page.
+Unlike `active` (§14.2) the mark means nothing to the server. Not to be confused with
 tables linked by `link=` (§12): those show the related rows through `value` (the selection)
 or by filtering.
 
