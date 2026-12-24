@@ -459,6 +459,8 @@ Every unit below, and every `Block`, also accepts a `tooltip` kwarg — a hint f
   the server sends `captions` again. As with any `modify`, the server does not echo
   changes of the unit itself: the handler returns the player to send its new `captions`. While playing,
   captions take no mouse (a click pauses as before).
+  A caption with `fixed: true` never takes the mouse, on pause either: a mark in a corner of the frame (e.g. what is done to the
+  sound), not a window to move.
   Colors follow the theme tokens of the client
 - `Sound(name, value = {'url': str, "position": float, "play": bool, "volume": Number}, handler?)` — `volume` 0–100 (0–1 is
   read as a share); above 100, up to 400, the sound plays louder than its file: the client puts a Web Audio gain on top of the
