@@ -835,13 +835,39 @@ class TestProgress:
 
         await user.progress("Rendering", commands=['Cancel'], on_command=clicked.append)
         await user.progress("Next step")
-        assert not hasattr(send.sent[-1], 'commands') and user.progress_handler is None
+        assert not hasattr(send.sent[-1], 'commands') and user.progress_windows == {None: ("Next step", None, None)}
         await user.progress("Rendering", commands=['Cancel'], on_command=clicked.append)
         await user.progress(None)
-        assert user.progress_handler is None
+        assert user.progress_windows == {}
 
         result = await user.process(ReceivedMessage({"path": ["Cancel", "progress"], "event": "changed", "value": None}))
         assert clicked == [] and result.type == 'error'      # a stale click: no such element
+
+    @pytest.mark.asyncio
+    async def test_works_at_the_same_time_have_a_window_each(self, make_user, wire_send):
+        # vidcreator 2026-12-24: the agent and the upscale took the one window from each other -- the button
+        # under the mouse became the other's, and the end of one closed the window of both
+        from unisi.users import User
+        user = make_user()
+        send = wire_send(user)
+        user.reflections = []
+        clicked = []
+        press = lambda name: user.process(ReceivedMessage({"path": ["Cancel", "progress"], "event": "changed", "value": name}))
+
+        await user.progress("step 1", commands=['Cancel'], on_command=lambda _: clicked.append('agent'), name='Agent')
+        await user.progress("1/9", commands=['Cancel'], on_command=lambda _: clicked.append('montage'), name='Montage')
+        await user.progress("Searching")
+        assert [getattr(m, 'name', None) for m in send.sent] == ['Agent', 'Montage', None] and not hasattr(send.sent[2], 'name')
+        await user.progress("step 2", commands=['Cancel'], on_command=lambda _: clicked.append('agent'), name='Agent')
+        await press('Montage'); await press('Agent')
+        assert clicked == ['montage', 'agent']
+
+        user.request_answered()      # closes only the window without commands
+        late = User("late-of-" + user.session, share=user)      # a new view gets them all in their order
+        wire_send(late)
+        assert [(m.name, m.value) for m in late.progress_messages()] == [('Agent', 'step 2'), ('Montage', '1/9')]
+        await user.progress(None, name='Agent')
+        assert [m.name for m in late.progress_messages()] == ['Montage']
 
     @pytest.mark.asyncio
     async def test_a_new_view_of_the_session_gets_the_open_window_and_its_commands(self, make_user, wire_send):
@@ -854,7 +880,7 @@ class TestProgress:
         await parent.progress("Rendering", commands=('Cancel',), on_command=clicked.append)
 
         child = User("child-of-" + parent.session, share=parent)
-        msg = child.progress_message()
+        msg, = child.progress_messages()
         assert (msg.type, msg.value, msg.commands) == ('progress', "Rendering", ['Cancel'])
 
         await child.process(ReceivedMessage({"path": ["Cancel", "progress"], "event": "changed", "value": None}))
@@ -870,12 +896,12 @@ class TestProgress:
         clicked = []
 
         await child.progress("Rendering", commands=['Cancel'], on_command=clicked.append)
-        assert parent.progress_message().value == "Rendering"
+        assert [m.value for m in parent.progress_messages()] == ["Rendering"]
         await parent.process(ReceivedMessage({"path": ["Cancel", "progress"], "event": "changed", "value": None}))
         assert clicked == ['Cancel']
 
         await parent.progress(None)
-        assert child.progress_message() is None and child.progress_handler is None
+        assert child.progress_messages() == []
 
     @pytest.mark.asyncio
     async def test_a_view_that_comes_after_the_first_one_is_gone_still_gets_the_window(self, make_user, wire_send):
@@ -889,7 +915,7 @@ class TestProgress:
         await child.progress("Rendering", commands=['Cancel'])
         # Unishare.sessions keeps the first user: the next view is made of it
         late = User("late-of-" + parent.session, share=parent)
-        assert late.progress_message().value == "Rendering"
+        assert [m.value for m in late.progress_messages()] == ["Rendering"]
 
     @pytest.mark.asyncio
     async def test_the_answer_to_a_request_closes_a_window_without_commands(self, make_user, wire_send):
@@ -899,11 +925,11 @@ class TestProgress:
 
         await user.progress("Working")
         user.request_answered()
-        assert user.progress_message() is None
+        assert user.progress_messages() == []
 
         await user.progress("Rendering", commands=['Cancel'])
         user.request_answered()
-        assert user.progress_message().value == "Rendering"
+        assert [m.value for m in user.progress_messages()] == ["Rendering"]
 
     @pytest.mark.asyncio
     async def test_a_view_on_another_screen_gets_the_window(self, make_user):

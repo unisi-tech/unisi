@@ -318,7 +318,9 @@ on_command=fn)` — `fn(name)` runs on a click (a normal handler: may be async,
 may return Info/Warning). The client keeps such a window open across other
 responses, so the job **must** end with `await user.progress(None)` (in a
 `finally`). Each progress call replaces the buttons: a progress without
-`commands` removes them and drops `on_command`. A question from such a job —
+`commands` removes them and drops `on_command`. Jobs that may run at the same
+time pass `name=` in every call, the closing one too: a window each, one under
+another; without it they take one window from each other. A question from such a job —
 `await user.dialog(Dialog(...))` (spec §10): open in every view of the session,
 the callback runs on a command in any of them (Esc — `None`); the job awaits a
 future the callback resolves. A `Dialog` merely *sent* from a task has no

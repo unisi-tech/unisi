@@ -229,7 +229,7 @@ class TestMessagesNotAddressedToAScreenElement:
         """The progress window belongs to the user, not to a screen: Cancel works on any."""
         user = make_user("home")
         pressed = []
-        user.progress_handler = pressed.append
+        user.progress_windows[None] = "Rendering", ["Cancel"], pressed.append
         await leave_home_for_other(user)
         message = ReceivedMessage({"path": ["Cancel", "progress"], "event": "changed",
                                    "value": None, "screen": "Home"})

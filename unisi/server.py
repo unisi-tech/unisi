@@ -323,9 +323,9 @@ async def websocket_handler(request):
             await send_progress()
 
         async def send_progress():
-            """after the screen (it closes a progress window): the progress window open in the
-            session -- the page comes to a shared session while the window is shown by its other views"""
-            if msg := user.progress_message():
+            """after the screen (it closes a progress window): the progress windows open in the
+            session -- the page comes to a shared session while they are shown by its other views"""
+            for msg in user.progress_messages():
                 await send(msg, persist=False)
 
         user.send = send         

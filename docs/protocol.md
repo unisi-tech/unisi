@@ -220,7 +220,8 @@ message (3.1) with `"reload": true`.
   the old behaviour (the `path` is resolved on the current screen), so every
   client SHOULD send it. Messages that are not addressed to an element of a
   screen — a screen switch (`["root"]`), `["voice"]`, `["close"]` and the
-  commands of the progress window (`[<command>, "progress"]`) — are never
+  commands of a progress window (`[<command>, "progress"]`, `value` — the
+  `name` of the `progress` message, `null` without one) — are never
   filtered, and a dialog's own events are not either (a dialog is modal).
 - **`event` defaults to accepting the value directly if the target unit has
   no explicit handler for it** — `unit.value = value`, no error. A handler

@@ -23,8 +23,7 @@ class User(ModulesMixin, UserPersistMixin):
         self.session = session
         self._init_persist()
         self.active_dialog = None
-        self.progress_handler = None    # on_command of the open progress window (progress(commands=...))
-        self.progress_state = None      # (text, commands) of the progress window open on the clients
+        self.progress_windows = {}      # name -> (text, commands, on_command) of the progress windows open on the clients
         self.last_message = None
         self.changed_units = set()
         self.touched_units = set()
@@ -39,11 +38,8 @@ class User(ModulesMixin, UserPersistMixin):
                 self.screen_module = share.screens[0] if config.mirror else share.screen_module
 
             self.handlers = share.handlers
-            # one more view of the session shows its open progress window too (see progress_message);
-            # the window is the same in all the views, `share` may be one that is gone already
-            view = share.reflections[0] if share.reflections else share
-            self.progress_state = view.progress_state
-            self.progress_handler = view.progress_handler
+            # the progress windows are the session's: one dict for all its views (see progress_messages)
+            self.progress_windows = share.progress_windows
 
             if share.reflections:
                 share.reflections.append(self)
@@ -135,7 +131,7 @@ class User(ModulesMixin, UserPersistMixin):
                 # before. The progress window is not a part of a screen: it is
                 # the session's, so it is shown (updated, closed) on any screen.
                 retargeted = Message(*(u['data'] for u in prepared.updates), user=user, type=prepared.type)
-                for attr in ('value', 'commands'):
+                for attr in ('value', 'commands', 'name'):
                     if hasattr(prepared, attr):
                         setattr(retargeted, attr, getattr(prepared, attr))
                 if retargeted.updates or retargeted.type == 'progress':
@@ -176,25 +172,25 @@ class User(ModulesMixin, UserPersistMixin):
                 if not isinstance(result, Message) or not result.contains(msg_object):
                     await self.broadcast(msg_object, persist=persist)
 
-    async def progress(self, value, *updates, commands = None, on_command = None):
+    async def progress(self, value, *updates, commands = None, on_command = None, name = None):
         """Open or update the progress window if value is not None, else close it.
+        name -- whose window it is: works that go on at the same time have a window each, one
+        under another, each with its own text and commands; without a name it is the common one.
         commands -- button names shown in the window (e.g. ['Pause', 'Cancel']), like
         Dialog's; a click calls on_command(name). A window with commands reports
         background work rather than the current request, so the client keeps it
         open until progress(None) (or a progress without commands)."""
         commands = list(commands) if commands and value is not None else None
         # the window is the session's: every view of it shows the window and its buttons
-        # work in each of them (a click comes to the user of that view); and the user of the
-        # work itself, when its page is gone already (forget)
-        for user in self.reflections if self in self.reflections else [*self.reflections, self]:
-            user.progress_handler = on_command if commands else None
-            user.progress_state = None if value is None else (str(value), commands)
+        # work in each of them (a click comes to the user of that view)
+        if value is None:
+            self.progress_windows.pop(name, None)
+        else:
+            self.progress_windows[name] = str(value), commands, on_command
         if not commands:
             self.forget()
         if not self.testing:
-            msg = TypeMessage('progress', None if value is None else str(value), *updates, user = self)
-            if commands:
-                msg.commands = commands
+            msg = self.progress_message(name, value, commands, *updates)
             # persist=False: this is a mid-request status push, not the request's
             # real response -- see prepare_result's docstring for why a genuine
             # persist pass has to wait for that instead.
@@ -210,25 +206,27 @@ class User(ModulesMixin, UserPersistMixin):
             view.active_dialog = dialog
         await asyncio.gather(*(view.send(dialog, persist = False) for view in views))
 
-    def progress_message(self):
-        """The message that shows the progress window open on the clients of the session, or
-        None: for a client that comes to the session while it is open (one more view of a
-        shared session) -- the window is shown by messages that client never got."""
-        if self.progress_state:
-            value, commands = self.progress_state
-            msg = TypeMessage('progress', value, user = self)
-            if commands:
-                msg.commands = commands
-            return msg
+    def progress_message(self, name, value, commands, *updates):
+        msg = TypeMessage('progress', None if value is None else str(value), *updates, user = self)
+        if commands:
+            msg.commands = commands
+        if name is not None:
+            msg.name = name
+        return msg
+
+    def progress_messages(self) -> list:
+        """The messages that show the progress windows open on the clients of the session, in the
+        order they were opened: for a client that comes to the session while they are open (one more
+        view of a shared session) -- they are shown by messages that client never got."""
+        return [self.progress_message(name, text, commands) for name, (text, commands, _) in self.progress_windows.items()]
 
     def request_answered(self):
         """The response to a client message is about to go out. A progress window without
         commands reports the request, the clients close it on any other message (see the
         client's closeProgress), so from now on it is not open -- a window with commands
         stays until progress(None)."""
-        if self.progress_state and not self.progress_state[1]:
-            for user in self.reflections or [self]:
-                user.progress_state = None
+        for name in [name for name, (_, commands, _) in self.progress_windows.items() if not commands]:
+            del self.progress_windows[name]
 
     async def delete(self):
         if self.voice:
@@ -251,7 +249,7 @@ class User(ModulesMixin, UserPersistMixin):
         window (progress) forgets the session nobody shows any more."""
         root = Unishare.sessions.get(self.session)
         if root and all(getattr(view, 'gone', False) for view in root.reflections or [root]) \
-                and not (root.progress_state and root.progress_state[1]):
+                and not any(commands for _, commands, _ in root.progress_windows.values()):
             del Unishare.sessions[self.session]
 
     def update_menu(self):
@@ -562,9 +560,9 @@ class User(ModulesMixin, UserPersistMixin):
         elif message.admin_type:
             from .admin import open_panel   # not at the top: admin.py imports this module
             return await open_panel(self)
-        elif message.path[1:] == ['progress'] and self.progress_handler:
-            # a command button of the progress window, see progress()
-            return await self.eval_handler(self.progress_handler, message.path[0])
+        elif message.path[1:] == ['progress'] and (window := self.progress_windows.get(message.value)) and window[2]:
+            # a command button of a progress window (value is the window's name), see progress()
+            return await self.eval_handler(window[2], message.path[0])
         else:
             if self.is_stale(message):
                 return  # the user has already left the screen this event was produced on

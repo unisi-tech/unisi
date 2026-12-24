@@ -310,6 +310,11 @@ Common helper methods:
   progress window (names, as in `Dialog`); a click calls `fn(name)` (path `[name, 'progress']` on the wire).
   A window with commands reports background work (an `asyncio` task started by a handler), so the client
   keeps it open across other responses until `progress(None)` or a progress without commands.
+- `await user.progress("text", name='Montage', commands=..., on_command=fn)` — a window of its own for this work:
+  works that go on at the same time have a window each, one under another, each with its text and commands;
+  `progress(None, name='Montage')` closes only that one. Without `name` it is the common window. On the wire the
+  message has `name`, and a click sends it back as `value`. The open ones are `user.progress_windows`
+  (name -> text, commands, on_command), one dict for all the views of the session.
   Such work keeps its session after the last page of it is gone (`User.forget`): with `config.share` a page
   that comes takes the user of the work over -- the window, its commands and what the work sends itself
   (`user.send`: its result at the end, which one more view of the user would not get) --, not a new user
