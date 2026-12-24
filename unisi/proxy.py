@@ -402,11 +402,17 @@ class Proxy:
     # File upload
     # ──────────────────────────────────────────────
 
+    @property
+    def upload_session(self):
+        """The session a file is uploaded for: the server of config.screens names it in the screen and takes no other."""
+        session = (self.screen or {}).get('session')
+        return {'session': session} if session else None
+
     def upload(self, fpath):
         """Upload a file to the server and return its server-side path."""
         with open(fpath, 'rb') as file:
             response = requests.post(
-                self.host_port, files={os.path.basename(fpath): file}
+                self.host_port, files={os.path.basename(fpath): file}, params=self.upload_session
             )
         return getattr(response, 'text', '')
 
@@ -426,7 +432,8 @@ class Proxy:
 
     def command_upload(self, command, fpath):
         """Upload *fpath* to the server and trigger *command*."""
-        spath = os.path.abspath(fpath) if 'localhost' in self.host_port else self.upload(fpath)
+        local = 'localhost' in self.host_port and not self.upload_session
+        spath = os.path.abspath(fpath) if local else self.upload(fpath)
         return self.command(command, spath) if spath else Event.invalid
 
     def make_message(self, element, value=None, event='changed'):

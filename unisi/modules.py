@@ -10,6 +10,7 @@ from dataclasses import dataclass
 
 from .containers import Screen
 from .utils import app_path, blocks_dir, divpath, py_files, screens_dir
+import config
 
 _no_user = object()
 
@@ -112,6 +113,15 @@ class ModulesMixin:
         for info in self.screen_registry:
             if name in (info.name, info.file, info.file[:-3]):
                 return info
+
+    def may_open(self, info):
+        """With `config.screens` a stranger has only the screens it names (by the name or the file); all of
+        them -- the administrator, who entered the password of the panel, and the session of `config.session`."""
+        return (not config.screens or self.admin_ok or self.testing or self.session == config.session
+                or info.name in config.screens or info.file[:-3] in config.screens)
+
+    def first_screen(self):
+        return next((info for info in self.screen_registry if self.may_open(info)), None)
 
     def _upsert_screen_info(self, info):
         # A known screen keeps its place among the screens of the same order. The ones not loaded
@@ -243,8 +253,8 @@ class ModulesMixin:
         if not self.screen_registry:
             return False
 
-        info = self._screen_info(screen) if screen else self.screen_registry[0]
-        if not info:
+        info = self._screen_info(screen) if screen else self.first_screen()
+        if not info or not self.may_open(info):
             return False
 
         module = self.load_screen(info.file)
@@ -257,22 +267,25 @@ class ModulesMixin:
     def load(self, screen=None):
         return self.load_lazy(screen)
 
-    def ensure_screen(self, name):
+    def ensure_screen(self, name, viewer=None):
+        """The module of the screen, loaded if it is not yet; None -- no such screen, or `viewer` (the view of the
+        session it is loaded for, this one by default) may not open it."""
+        viewer = viewer or self
         if not name:
             return None
         for module in self.screens:
             if name in (getattr(module, 'name', None), module.screen.name, module.__file__.split(divpath)[-1], module.__name__):
-                return module
+                return module if viewer.may_open(screen_info_from_module(module)) else None
 
         info = self._screen_info(name)
-        if not info:
+        if not info or not viewer.may_open(info):
             return None
         first = self.reflections[0] if getattr(self, 'reflections', None) else self
         if first is not self:
             # a view of a shared session compiles nothing: a compile binds every block of the session to its compiler
             # (_capture_modules), and what the app keeps in the user its blocks ran with (vidcreator: user.video_gen) a
             # view has not -- its screen is compiled by the first view, as a hot reload's is (reloader.live_view)
-            module = first.ensure_screen(name)
+            module = first.ensure_screen(name, viewer)
             self.modules = dict(first.modules)
             if module not in self.screens:
                 self.screens.append(module)

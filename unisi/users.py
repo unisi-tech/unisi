@@ -9,7 +9,11 @@ from .dbunits import dbshare, dbupdates
 from .persist import UserPersistMixin
 from .sessions import session_registry
 from .modules import ModulesMixin, screen_info_from_module
+from pathlib import Path
 import asyncio, logging
+
+# what a client sends to a unit (docs/protocol.md, 4.1): with `config.screens` nothing else of it can be called or set
+CLIENT_EVENTS = Unit.action_list | {'get', 'close', 'filter', 'search', 'editing'}
 
 class User(ModulesMixin, UserPersistMixin):
     last_user = None
@@ -64,9 +68,24 @@ class User(ModulesMixin, UserPersistMixin):
                 self.screen_module = selected
         elif not share:
             self.load_lazy(screen)
+        self.leave_closed_screen()
         self.monitor(session, share)
         if self.screen_module and not self.testing:
             self._screen_has_persist = self._screen_has_persist_targets(self.screen_module)
+
+    def leave_closed_screen(self):
+        """The screen a view takes from another one of its session may be closed to it (`config.screens`)."""
+        if self.screen_module and not self.may_open(screen_info_from_module(self.screen_module)):
+            self.screen_module = None
+            if info := self.first_screen():
+                self.set_screen(info.name or info.file)
+
+    def taken_over(self):
+        """A page comes to a user left without one (server.make_user): it is not the administrator who left it."""
+        self.admin_ok = False
+        if getattr(self.active_dialog, 'private', False):
+            self.active_dialog = None
+        self.leave_closed_screen()
 
     @property
     def _global_persist(self):
@@ -121,7 +140,10 @@ class User(ModulesMixin, UserPersistMixin):
             if user is self:
                 return
             if user.screen_module is screen:
-                await user.send(same_screen_payload)
+                if config.screens and getattr(prepared, 'type', None) == 'screen':     # with the menu of that view
+                    await user.send(Redesign if prepared.reload else True, persist=False)
+                else:
+                    await user.send(same_screen_payload)
             elif isinstance(prepared, Message):
                 # Different screen, but a unit can be shared (embedded) by more
                 # than one screen -- re-resolve paths against THIS recipient's
@@ -253,9 +275,12 @@ class User(ModulesMixin, UserPersistMixin):
             del Unishare.sessions[self.session]
 
     def update_menu(self):
-        menu = [[info.name, info.icon] for info in self.screen_registry]
+        menu = self.open_menu()
         for s in self.screens:
             s.screen.menu = menu
+
+    def open_menu(self):
+        return [[info.name, info.icon] for info in self.screen_registry if self.may_open(info)]
 
     @property
     def testing(self):
@@ -271,6 +296,13 @@ class User(ModulesMixin, UserPersistMixin):
         first access): served statically like the rest of upload_dir, so its relative
         paths are ready-made urls. Removing a session = its users/<session>.db + this folder."""
         path = os.path.join(config.upload_dir, self.session)
+        os.makedirs(path, exist_ok=True)
+        return path
+
+    @property
+    def uploads(self):
+        """Where the files of the session's clients come with `config.screens`: apart from what the app keeps in `dir`."""
+        path = os.path.join(self.dir, 'upload')
         os.makedirs(path, exist_ok=True)
         return path
 
@@ -495,6 +527,10 @@ class User(ModulesMixin, UserPersistMixin):
         if raw is True or raw == Redesign or reload_screen:
             self.screen.reload = reload_screen or raw == Redesign
             raw = self.screen
+            if config.screens and self.screens:
+                # the views of a session share the screen, not the menu; the id is what the client uploads files with.
+                # vars: it is not a change of the screen to be sent to the others
+                vars(raw).update(menu=self.open_menu(), session=self.session)
         else:
             match raw:
                 case None:
@@ -576,8 +612,24 @@ class User(ModulesMixin, UserPersistMixin):
             self.log(error)
             return Error(error)
 
+    def refusal(self, elem, event, value):
+        """Why a message to a unit is not a client's own one (`config.screens`), None if it is: an event no client
+        sends and the app has no handler for, or a file that was not uploaded by this session -- an app reads what
+        it is told here, `config.py` as well."""
+        if not (event in CLIENT_EVENTS or (elem, event) in self.handlers
+                or event[:1] != '_' and is_callable(vars(elem).get(event))):
+            return f"'{event}' is not an event of {elem.name}"
+        if event == 'changed' and elem.type in ('uploader', 'image_uploader', 'camera', 'chat'):
+            files = [value] if elem.type != 'chat' else value.get('files') if isinstance(value, dict) else None
+            for file in files or []:
+                if file and not (isinstance(file, str) and Path(file).resolve().is_relative_to(Path(self.uploads).resolve())):
+                    return f'{file} is not uploaded by this session'
+
     async def process_element(self, elem, message):
         event = message.event
+        if config.screens and (error := self.refusal(elem, event, message.value)):
+            self.log(error)
+            return Error(error)
         if getattr(elem, 'type', None) == 'password':
             # what is typed in such a field must not stay in the log or the monitor, which show the last message
             self.last_message = ReceivedMessage({**vars(message), 'value': '***'})

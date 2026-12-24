@@ -61,6 +61,8 @@ Supported keys (from defaults in `unisi/utils.py`):
 | `db_path` | str/None | `None` | DB file path for persistent tables (or set `UNISI_DB_PATH` env var) |
 | `lang` | str | `"en-US"` | UI language |
 | `public_dirs` | list[str] | `[]` | Extra static roots |
+| `screens` | list[str] | `[]` | The names (or the files without `.py`) of the screens open to strangers; `[]` — all of them are open to anyone. Set, it also closes the files of the other sessions and what a client may ask for — see §24 |
+| `upload_limit` | number | `100` | With `screens`: the largest file a client uploads, MB |
 | `web_client` | str/None | `None` | Root dir of a custom UNISI-protocol web client to serve at `/` instead of the bundled one (still reachable at `/default`) — see §18 |
 | `mcp` | bool | `False` | The agent API: `POST /mcp?session=<id>`, an MCP server for local AI agents (§23) |
 | `image` | str | `"icons/favicon-32x32.png"` | App icon |
@@ -1184,7 +1186,7 @@ The panel lists every session of the app and lets the administrator load, create
 - **Registry.** `unisi/sessions.py`: `session_registry` tracks the live sessions in memory and records a session in `users/sessions.json` (`created`, `used`) when its last client leaves — only if it has a footprint (saved state or working folder) or was made in the panel, so anonymous visits do not pile up. Sessions saved before the registry existed are listed from `users/*.db` with the dates of the file (the creation date is `None` where the file system keeps none). `open_session()`, `delete_session()`, `archive_session()` and `restore_session()` are what the panel does with it.
 - **What the panel does not touch.** Its messages are private to the administrator: not reflected to the other users of a shared session, not recorded by the autotest recorder, and a password typed into a `type='password'` field is kept out of `user.last_message`.
 
-Without a password the panel is open to anyone who can reach the server; set `admin` in production, and serve the app over HTTPS.
+Without a password the panel is open to anyone who can reach the server; set `admin` in production, and serve the app over HTTPS. With `config.screens` (§24) there is no panel without a password: `admin = None` is `False` there.
 
 ## 23. Agent API (MCP)
 
@@ -1230,3 +1232,25 @@ claude mcp add --transport http app 'http://localhost:8000/mcp?session=<id>'
   background job while it runs — a half-edited module must not reload what the job is using.
 
 Tests: `tests/mcp/test_mcp.py`, `tests/modules/test_reloader_deps.py` (holding).
+
+## 24. An App for Strangers (`config.screens`)
+
+```python
+screens = ['Order', 'Gallery']      # what a stranger sees
+admin = 'a long secret'             # or False: no panel
+session = 'a long random id'        # optional: the session of the owner, with all the screens
+share = True                        # an unknown ?session= is refused, not created
+# mcp, hot_reload: leave them off
+```
+
+The sources of an app are never served: HTTP gives the files of the web client, `upload_dir` and `public_dirs`. With `screens` the rest of the ways to them, and to the files of the other sessions, are closed too. Without it nothing below is in force but the last item.
+
+- **Screens.** A stranger has the named screens only: another one is not in the menu, is not opened by `?screen=`, `["root"]`, the voice or `user.set_screen()` of a handler, and is not loaded for his session. All the screens are open to the administrator — the connection the password of the panel was entered in (§22) — and to the session of `config.session`. The check is of the view, not of the session (`User.may_open`): the administrator who goes to the session of a stranger opens any screen there, the stranger does not follow him.
+- **`config.session` is a key.** A page without `?session=` gets a session of its own, not this one, as it does without `screens`; the owner comes with `?session=<id>`.
+- **Files.** `/<upload_dir>/<id>/...` is served to who knows the id of the session: it is the key to its files as to the session itself. Everything else in `upload_dir` — its own files, the folders that are no sessions — and any folder is 404. A folder for all is named in `public_dirs` (`['web/pictures']` is `/web/pictures/...`). So `user.dir` must hold nothing its user may not have: logs, reports, prompts in the metadata of a video.
+- **Uploads.** `POST /?session=<id>` of a live session (else 403), up to `upload_limit` (else 413), into `user.uploads` — `<upload_dir>/<id>/upload` — instead of `upload_dir` itself. The handler gets that path, as before.
+- **Messages.** A unit takes the events a client sends (`CLIENT_EVENTS` in `users.py`) and those the app has a handler for; no other method or attribute of it is called or set. The path a `changed` of `UploadButton`, `CameraButton` or `Chat` brings has to be a file of `user.uploads`: a handler that copies what it is told to would have given away `config.py`. A path typed into an `Edit` is an ordinary text: do not open it.
+- **Attributes.** All the attributes of a unit whose names do not start with `_` go to the client.
+- **Session ids** are always made with `secrets`, and one that is a path (`../x`) or the session of the autotests is refused, whatever the settings.
+
+Outside UNISI: serve the app over HTTPS behind a reverse proxy, with the port of UNISI closed from outside, and limit the connections there (`limit_conn`, `limit_req` of nginx). `/mcp` takes local connections only, and behind a proxy on the same machine all of them are local: keep `mcp` off, or close `/mcp` in the proxy. And whoever can read the disk of the server reads the sources: the surest way is not to put there the screens strangers do not need.

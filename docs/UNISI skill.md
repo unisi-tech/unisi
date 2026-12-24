@@ -131,6 +131,8 @@ several of these.
 | `db_path` | `None` | SQLite file for persistent `Table(id=...)`; or set `UNISI_DB_PATH` env var |
 | `lang` | `"en-US"` | UI language |
 | `public_dirs` | `[]` | Extra static-file roots |
+| `screens` | `[]` | The screens open to strangers; all of them — to the administrator (the password entered) and to the session of `config.session`. Set, it also serves `/<upload_dir>/<id>/...` only by the id of a session (all else 404), takes uploads only into `user.uploads` of a live session, and lets through only a client's own events and uploaded paths — spec §24 |
+| `upload_limit` | `100` | With `screens`: the largest uploaded file, MB |
 | `web_client` | `None` | Root dir of a custom UNISI-protocol web client to serve at `/` instead of the bundled one, which stays reachable at `/default` — see §15 |
 | `mcp` | `False` | The agent API: `POST /mcp?session=<id>`, an MCP server for local AI agents — spec §23 |
 | `debug` | `False` | (read by the runtime; no further behavior verified here) |

@@ -650,6 +650,17 @@ A folder of `archive/` without `session.json` is not an archived session: it is 
 
 The list is taken from `users/sessions.json` (a session is written there when its last client leaves, if it has a saved state or a working folder, or was made in the panel) and from the saved states already in `users/`, whose dates are those of the files. Where the system keeps no creation time of a file (Linux), the creation date of such an old session is unknown, and shown empty.
 
+### An app for strangers
+
+```python
+# config.py
+screens = ['Order', 'Gallery']      # what a stranger sees and can open
+admin = 'a long secret'             # the administrator has all the screens; False - no panel
+session = 'a long random id'        # optional: ?session=<it> has all the screens too
+```
+
+With `screens` a stranger has only the named screens, the files of a session (`/web/<id>/...`) are served only by its id, a file is uploaded only into the folder of a live session, and a client can neither name a file it did not upload nor call anything but the events of units. The sources of the app are not served in any case. What to keep in mind when placing an app on a server is in the [programming spec](docs/unisi-programming-spec.md), §24.
+
 ### Monitoring
 
 Activation: `froze_time = max_freeze_time` in config.py

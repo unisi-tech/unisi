@@ -462,9 +462,8 @@ class TestUpload:
         class FakeResponse:
             text = '/uploads/photo.jpg'
 
-        def fake_post(url, files=None):
-            captured['url'] = url
-            captured['files'] = files
+        def fake_post(url, files=None, params=None):
+            captured.update(url=url, files=files, params=params)
             return FakeResponse()
 
         monkeypatch.setattr(proxy_module.requests, 'post', fake_post)
@@ -472,12 +471,17 @@ class TestUpload:
         assert p.upload(str(fpath)) == '/uploads/photo.jpg'
         assert captured['url'] == p.host_port
         assert 'photo.jpg' in captured['files']
+        assert captured['params'] is None
+
+        p.screen['session'] = 'abc-1'       # a server of config.screens takes a file for a live session only
+        p.upload(str(fpath))
+        assert captured['params'] == {'session': 'abc-1'}
 
     def test_returns_empty_string_when_response_lacks_text(self, fake_conn, tmp_path, monkeypatch):
         p = make_proxy(fake_conn, host_port='example.com:8000')
         fpath = tmp_path / 'a.txt'
         fpath.write_text('hi')
-        monkeypatch.setattr(proxy_module.requests, 'post', lambda url, files=None: object())
+        monkeypatch.setattr(proxy_module.requests, 'post', lambda url, files=None, params=None: object())
         assert p.upload(str(fpath)) == ''
 
 

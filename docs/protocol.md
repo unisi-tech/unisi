@@ -30,6 +30,8 @@ GET ws://<host>:<port>/ws[?screen=<name>][&id=<session-id>][&page=admin]
   panel turned off (`admin = False` in `config.py`) the parameter is ignored
   and the connection is an ordinary session. Nothing secret ever goes in the
   query: the password of the panel, if there is one, is typed into the panel.
+- `session` (optional) — the id of the session to come to; an id that is a path,
+  or an unknown one with `share = True`, is answered with an `error`.
 - The very first thing the server sends, unprompted, is a full screen
   object (3.1) — there's no explicit "hello"/handshake message to wait for
   first.
@@ -231,6 +233,14 @@ message (3.1) with `"reload": true`.
   — the same isolation the rest of the framework relies on (each user gets
   their own screen module instance). There's no way to address another
   session's tree even by path.
+
+- With `screens` set in `config.py` (spec §24) the `screen` message carries
+  `session`, the id of the session, and a file is uploaded by
+  `POST /?session=<that id>` (multipart, as `POST /` otherwise); the answer is
+  the path to send in `changed`. Another event than `changed`, `update`,
+  `modify`, `append`, `delete`, `complete`, `get`, `close`, `filter`, `search`,
+  `editing` or one the app has a handler for is answered with an `error`, and so
+  is a path that was not uploaded by the session.
 
 ### 4.2 Batching
 

@@ -74,6 +74,7 @@ set_defaults(config,  dict(
     autotest= False,
     appname = 'Unisi app',
     upload_dir = 'web',
+    upload_limit = 100,     # MB: the largest file a client uploads, checked with `screens`
     logfile= None,
     hot_reload = False,    
     mirror = False,
@@ -86,6 +87,7 @@ set_defaults(config,  dict(
     db_path = None,
     lang = 'en-US',
     public_dirs = [],
+    screens = [],     # the names of the screens open to strangers; [] - all of them are open to anyone
     web_client = None,
     debug = False,
     session = None,
@@ -93,6 +95,9 @@ set_defaults(config,  dict(
     admin = None,     # the password of the admin panel; None - the panel has no password, False - there is no panel
     mcp = False       # the agent API (mcp.py): POST /mcp?session=<id> for local agents
 ))
+
+if config.screens and config.admin in (None, ''):
+    config.admin = False    # the panel opens all the screens: with `screens` there is none without a password
 
 Screen.defaults = dict(
     icon = None,

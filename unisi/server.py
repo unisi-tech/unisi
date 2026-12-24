@@ -5,20 +5,21 @@ from pathlib import Path
 from .reloader import active_reloader  # noqa: F401 — imported for side-effect (starts reloader)
 from .autotest import recorder, run_tests
 from .common import  *
-from .utils import fix_app_root
+from .utils import app_path, fix_app_root
 from .llmrag import setup_llmrag
 from .dbunits import dbupdates
 from .db import db 
 from .admin import AdminUser, ADMIN_PAGE, admin_enabled, is_admin_message, open_for
-from .sessions import open_session, session_registry
+from .sessions import client_id, open_session, session_registry
 from .mcp import handler as mcp_handler
-import traceback, json, random, string, os
+import traceback, json, secrets, string, os
 from urllib.parse import parse_qs
 import config
 
 def generate_random_string(length=10):
+    # secrets, not random: it is the key of a session, and random is predictable by the ids it gave before
     characters = string.ascii_letters + string.digits 
-    return ''.join(random.choices(characters, k=length))
+    return ''.join(secrets.choice(characters) for _ in range(length))
 
 def context_user():
     return context_object(User)
@@ -60,22 +61,29 @@ def make_user(request):
         session = parsed_query['session'][0]
         parts = session.split('-')
         user_id = parts[1] if len(parts) > 1 else parts[0]
-    elif config.session:
+    elif config.session and not config.screens:     # with `screens` it is the key to all of them: a page has to name it
         session = config.session
     else:
         user_id = parsed_query.get('id', [User.count])[0]
-        session = f'{generate_random_string()}-{user_id}'      
-          
+        session = f'{generate_random_string()}-{user_id}'
+
+    if not client_id(session) and session != config.session:
+        error = f'Invalid session id "{session}". Connection refused!'
+        with logging_lock:
+            logging.error(error)
+        return None, Error(error)
+
     if (live := Unishare.sessions.get(session)) and getattr(live, 'agent_only', False):
         # the session an agent works in without a page (mcp.py): the page takes its user over, not a second one
         live.agent_only = False
+        live.taken_over()
         return live, live.screens
     root = None
     if config.share and 'session' in parsed_query:
         root = Unishare.sessions.get(session, None)
         # a session nobody is connected to is not unknown if it was saved or is in
         # the admin panel: it is resumed, as it is without `share`
-        if not root and not session_registry.resumable(session):
+        if not root and session != config.session and not session_registry.resumable(session):
             error = f'Session id "{session}" is unknown. Connection refused!'
             with logging_lock:
                 logging.error(error)
@@ -88,6 +96,7 @@ def make_user(request):
         # agent's -- not one more view of it, which got the progress window and dialogs, while the rest the work sends
         # (its result at the end, the units it changes) went to the page that was gone (vidcreator, 2026-12-14)
         root.gone = False
+        root.taken_over()
         session_registry.opened(session, root)
         root.monitor(session)
         return root, root.screens
@@ -177,12 +186,22 @@ async def post_handler(request):
         # an unhandled IsADirectoryError (a 500) instead of a clean 400.
         raise web.HTTPBadRequest(text='Invalid filename')
     filename = upload_path(safe_name)
+    if config.screens:      # a stranger uploads into the folder of his live session, not into the one of all
+        user = Unishare.sessions.get(request.query.get('session'))
+        if not user:
+            raise web.HTTPForbidden(text='Upload to a live session: ?session=<id>')
+        filename = os.path.join(user.uploads, safe_name)
+    size, limit = 0, config.upload_limit * 2 ** 20 if config.screens else float('inf')
     with open(filename, 'wb') as f:
-        while True:
+        while size <= limit:
             chunk = await field.read_chunk()  
             if not chunk:
                 break
             f.write(chunk)
+            size += len(chunk)
+    if size > limit:
+        os.remove(filename)
+        raise web.HTTPRequestEntityTooLarge(max_size=limit, actual_size=size)
     return web.Response(text=filename)
 
 # The framework's bundled default web client always stays reachable under
@@ -209,7 +228,8 @@ def resolve_in_root(root, rpath):
     try:
         base = Path(root).resolve()
         file_path = (base / rpath.lstrip('/')).resolve()
-        if file_path.is_relative_to(base) and file_path.exists():
+        # no '..' at all: `/../<name>/index.html` found the file only by the right name of the folder above
+        if '..' not in Path(rpath).parts and file_path.is_relative_to(base) and file_path.is_file():
             return file_path
     except (ValueError, RuntimeError):
         pass
@@ -290,6 +310,17 @@ async def static_serve(request: web.Request) -> web.StreamResponse:
     # raise, not return -- see the matching comment in post_handler above.
     raise web.HTTPNotFound()
      
+async def session_file(request):
+    """/<upload_dir>/... with config.screens: a file of a session, for who knows its id (/<upload_dir>/<id>/...), or
+    of a folder in public_dirs, for all. Anything else, a folder too, is 404: what there is cannot be found out."""
+    tail = request.match_info['tail'].lstrip('/')
+    path = resolve_in_root(app_path(config.upload_dir), tail)
+    session = tail.partition('/')[0]
+    if path and (client_id(session) and session_registry.knows(session)
+            or any(path.is_relative_to(Path(directory).resolve()) for directory in config.public_dirs)):
+        return web.FileResponse(path)
+    raise web.HTTPNotFound()
+
 async def websocket_handler(request):
     ws = web.WebSocketResponse()
     await ws.prepare(request)    
@@ -485,8 +516,9 @@ def start(user_type = User, http_handlers = None):
     run_tests(User.init_user())
                         #http_handlers has to be the first argument
     agent = [web.post('/mcp', mcp_handler), web.get('/mcp', mcp_handler)] if config.mcp else []
-    server_handlers = http_handlers + agent + [web.get('/ws', websocket_handler), 
-            web.static(f'/{config.upload_dir}', config.upload_dir), 
+    files = (web.get(f'/{config.upload_dir}{{tail:(/.*)?}}', session_file) if config.screens
+             else web.static(f'/{config.upload_dir}', config.upload_dir))
+    server_handlers = http_handlers + agent + [web.get('/ws', websocket_handler), files,
         web.get('/{tail:.*}', static_serve), web.post('/', post_handler)] 
 
     app = web.Application()

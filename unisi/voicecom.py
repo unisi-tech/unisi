@@ -264,7 +264,7 @@ class VoiceCom:
                 self.context_list.options = [
                     getattr(s, "name")
                     for s in self.user.screens
-                    if hasattr(s, "name") and s.name != self.user.screen.name
+                    if hasattr(s, "name") and s.name != self.user.screen.name and self.user.ensure_screen(s.name)
                 ]
                 self.message.value = "Select a screen"
             case "graph" | "net":

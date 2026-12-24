@@ -50,6 +50,11 @@ def valid_id(session):
             and session not in ('.', '..') and not set(session) & set('/\\'))
 
 
+def client_id(session):
+    """An id a client may come with: not a path, nor the session of the autotests, to which all the screens are open."""
+    return valid_id(session) and session != testdir
+
+
 def session_dir(session):
     return app_path(config.upload_dir, session)
 

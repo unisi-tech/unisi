@@ -129,6 +129,8 @@ def ask_password(user):
             return None
         if password_ok(password.value):
             user.admin_ok = True
+            if config.screens and user.screens:
+                await user.send(True, persist=False)    # all the screens are in the menu now
             return panel(user)
         await asyncio.sleep(WRONG_PASSWORD_DELAY)
         await user.send(Warning('Wrong password'), persist=False)
