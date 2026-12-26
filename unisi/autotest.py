@@ -95,7 +95,7 @@ def test(filename, user):
         message = data[i]
         expected = data[i + 1]
             
-        result = asyncio.run(user.result4message(ReceivedMessage(message)))
+        result = asyncio.run(user.answer4message(ReceivedMessage(message)))
         responce = user.prepare_result(result)
         jresponce = obj2json(responce)
         

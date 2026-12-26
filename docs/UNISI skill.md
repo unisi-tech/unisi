@@ -204,6 +204,10 @@ return True        # or Redesign — force a full screen reload
 return None         # nothing to add; changes are sent automatically anyway
 ```
 
+An exception is not the end of the session: the user sees `Save@Main has failed: ValueError: ...`,
+the value (cell, deleted rows) goes back as with `return edit`, the traceback goes to the log. Do not
+wrap a handler in `try` only for that — catch what you can answer better.
+
 ### What NOT to do
 
 ```python

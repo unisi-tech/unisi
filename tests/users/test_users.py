@@ -364,6 +364,23 @@ class TestEvalHandler:
 
         assert notified == ["+", "-"]
 
+    @pytest.mark.asyncio
+    async def test_the_monitor_is_told_of_the_end_of_a_handler_that_raises(self, make_user, monkeypatch):
+        # the session goes on after it (answer4message): without the end the monitor would report it hung for ever
+        import unisi.users as users_module
+        user = make_user(session=testdir)
+        notified = []
+        async def fake_notify(kind, session, message):
+            notified.append(kind)
+        monkeypatch.setattr(users_module, "notify_monitor", fake_notify)
+
+        def handler(elem, value):
+            raise ValueError("boom")
+        with pytest.raises(ValueError, match="boom"):
+            await user.eval_handler(handler, "el", "val")
+
+        assert notified == ["+", "-"]
+
 
 # =============================================================================
 # process_element

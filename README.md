@@ -123,6 +123,8 @@ clean_button = Button('Clean the table', clean_table)
 | `Error(...)`, `Warning(...)`, `Info(...)` | Show the user a status message |
 | `Dialog(..)` | Open a dialog with parameters |
 
+A handler that raises an exception does not end the session: the user sees the exception as an error message, a value, a cell or deleted rows go back to what the server has, and the traceback goes to the log.
+
 UNISI synchronizes units on the frontend automatically after calling a handler.
 
 If a Unit object does not have a `changed` handler, it accepts the incoming value automatically into its `value` attribute.

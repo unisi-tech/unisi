@@ -10,10 +10,12 @@ from .persist import UserPersistMixin
 from .sessions import session_registry
 from .modules import ModulesMixin, screen_info_from_module
 from pathlib import Path
-import asyncio, logging
+import asyncio, logging, traceback
 
 # what a client sends to a unit (docs/protocol.md, 4.1): with `config.screens` nothing else of it can be called or set
 CLIENT_EVENTS = Unit.action_list | {'get', 'close', 'filter', 'search', 'editing'}
+# the units whose `changed` brings an event (a click, a remark, the place of a playback), not their value
+EVENT_UNITS = 'html', 'chat', 'video', 'sound'
 
 class User(ModulesMixin, UserPersistMixin):
     last_user = None
@@ -329,6 +331,42 @@ class User(ModulesMixin, UserPersistMixin):
         for view in self.reflections or [self]:
             view.last_message = message
 
+    def failure(self, what, e):
+        """The error a page gets for the exception `e` that is being handled; the traceback goes to the log. With `config.screens`
+        the page may be a stranger's: it is not told what the exception was -- its text may name the files of the server."""
+        self.log(traceback.format_exc())
+        return Error(what if config.screens else f'{what}: {type(e).__name__}: {e}')
+
+    async def answer4message(self, message):
+        """The answer to a message of a page: `result4message`, or an error if a handler has raised -- the session goes on.
+        What the handler had changed by then goes with the error, as with any answer."""
+        try:
+            return await self.result4message(message)
+        except Exception as e:
+            error = self.failure(f'{message.value if message.screen_type else strpath(message.path)} has failed', e)
+            if unit := self.rejected(message):
+                self.changed_units.add(unit)
+            if any(u.type == 'screen' for u in self.changed_units):
+                await self.send_changes()       # the screen the handler has opened would go instead of the error
+            return error
+
+    def rejected(self, message):
+        """The unit of a message whose handler has raised, if its page shows what the server has not accepted: the page
+        puts a value and a cell in, and takes deleted rows away, before the answer comes."""
+        try:
+            unit = None if self.is_stale(message) else self.find_element(message)
+            if unit and (message.event in ('modify', 'delete') or message.event == 'changed'
+                    and unit.type not in EVENT_UNITS and unit.value != message.value):
+                return unit
+        except Exception:
+            pass        # a path or a value no page sends: the error itself is the answer
+
+    async def send_changes(self):
+        """What has changed so far goes to the pages in a message of its own, ahead of an answer that does not carry it."""
+        if (units := self.session_changes()) and (send := getattr(self, 'send', None)):
+            await send(None, persist = False)
+            await self.share_units(units)
+
     async def result4message(self, message):
         result = None
         self.handling(message)
@@ -350,20 +388,19 @@ class User(ModulesMixin, UserPersistMixin):
             result = await self.process(message)
         if result and isinstance(result, Dialog):
             self.active_dialog = result
-            if (units := self.session_changes()) and (send := getattr(self, 'send', None)):
-                # the client shows a dialog without applying updates: what the handler changed before opening
-                # it (a player paused for a remark window) goes ahead of it in its own message
-                await send(None, persist = False)
-                await self.share_units(units)
+            # the client shows a dialog without applying updates: what the handler changed before opening
+            # it (a player paused for a remark window) goes ahead of it in its own message
+            await self.send_changes()
         return result
 
     async def eval_handler(self, handler, *params):
         if notify_monitor:
             await notify_monitor('+', self.session, self.last_message)
-        result = await call_anysync(handler, *params)
-        if notify_monitor:
-            await notify_monitor('-', self.session, None)
-        return result
+        try:
+            return await call_anysync(handler, *params)
+        finally:
+            if notify_monitor:
+                await notify_monitor('-', self.session, None)
 
     def register_changed_unit(self, unit, property = None, value = None):
         """add unit to changed_units if it is changed outside of message"""
@@ -394,7 +431,7 @@ class User(ModulesMixin, UserPersistMixin):
         is running, a screen switch and the events the user still makes on the old screen queue
         up behind it. By the time they are processed the server is on the new screen, where the
         same path names another element -- or a block, and then `block.value = True` raises in
-        Block.set_reactivity and the whole connection is closed -- or nothing at all.
+        Block.set_reactivity -- or nothing at all.
 
         So a client sends, in the optional `screen` field, the name of the screen it displayed
         when it produced the event (docs/protocol.md, 4.1). A message without the field (an
@@ -405,12 +442,12 @@ class User(ModulesMixin, UserPersistMixin):
         return bool(screen) and screen != self.screen.name
 
     def find_element(self, message):
-        elname, *blnames = message.path
+        elname, *blnames = message.path or [None]
         if blnames == ['toolbar']:
             for e in self.screen.toolbar:
                 if e.name == elname:
                     return e
-        else:
+        elif blnames:       # a path of one name is no unit's: a command of a dialog, ["voice"]
             root_block_name = blnames[-1]
             for bl in flatten(self.blocks):
                 if bl.name == root_block_name:
@@ -568,11 +605,16 @@ class User(ModulesMixin, UserPersistMixin):
                     self.changed_units.add(raw)
                     raw = Message(*self.sorted_changed_units, user = self)
                 case list() | tuple(): #raw is *unit
+                    if strange := [u for u in raw if not hasattr(u, 'type')]:   # among the changed units it would spoil every next answer
+                        raise TypeError(f'A handler has returned {strange[0]!r} in a list of units')
                     self.changed_units.update(raw)
                     raw = Message(*self.sorted_changed_units, user = self)
                 case _: ...
         if persist:
-            self._save_persist_if_needed(persist_units)
+            try:
+                self._save_persist_if_needed(persist_units)
+            except Exception:       # like a key function that raises (sync_keyed_persist): it does not fail the request
+                self.log(traceback.format_exc())
             self._pending_persist_units = set()
         else:
             self._pending_persist_units = persist_units
@@ -686,7 +728,7 @@ class User(ModulesMixin, UserPersistMixin):
         asyncio.run(self.send(obj))
 
     def log(self, message, type = 'error'):
-        scr = self.screen.name if self.screens else 'void'
+        scr = self.screen.name if self.screen_module else 'void'
         message = f"session: {self.session}, screen: {scr}, message: {self.last_message}\n  {message}"
         with logging_lock:
             if type == 'error':

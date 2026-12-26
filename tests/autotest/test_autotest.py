@@ -315,6 +315,17 @@ class TestAutotestFileFunction:
         ])
         assert autotest_test("multi.json", user) is True
 
+    def test_a_handler_that_raises_is_replayed_as_the_error_a_page_gets(self, new_user):
+        user = new_user()
+        def boom(*_):
+            raise ValueError("boom")
+        user.handlers[next(u for u in user._iter_units() if u.name == "Save"), "changed"] = boom
+        self._write_fixture("raising.json", [
+            {"path": ["Save", "Root"], "event": "changed", "value": None},
+            {"type": "error", "updates": [], "value": "Save@Root has failed: ValueError: boom"},
+        ])
+        assert autotest_test("raising.json", user) is True
+
     def test_fixture_file_is_properly_closed(self, new_user, monkeypatch):
         """Regression test: test() used to `open()` its JSON fixture file
         without a `with` block or explicit .close() -- a real resource

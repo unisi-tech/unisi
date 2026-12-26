@@ -133,6 +133,15 @@ async def test_a_failing_tool_is_reported_as_an_error(rpc, live):
     assert answer["result"]["isError"] is True and text(answer) == "RuntimeError: boom"
 
 
+async def test_a_handler_that_raises_is_an_error_for_the_agent(rpc, live):
+    session, root, root_sent, view, view_sent = live
+    def boom(*_):
+        raise RuntimeError("boom")
+    root.handlers[next(u for u in root._iter_units() if u.name == "Bump"), "changed"] = boom
+    answer = await call(rpc, session, "ui_push", button="Bump")
+    assert answer["result"]["isError"] is True and text(answer) == "RuntimeError: boom"
+
+
 async def test_code_hold_holds_hot_reload_once(rpc, live, monkeypatch):
     import unisi.mcp as mcp
     calls = []

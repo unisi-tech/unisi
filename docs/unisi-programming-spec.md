@@ -304,6 +304,13 @@ Return contract:
 - `Dialog(...)`: open dialog
 - `True` or `Redesign`: screen-level update behavior
 
+An exception of a handler does not end the session. The user sees it as an `Error` (`Save@Main has failed: ValueError: ...`;
+with `config.screens`, §24, without the exception: its text may name the files of the server), the traceback goes to the log.
+With the error go the units the handler had changed by then and the unit itself, if its page shows what the server has not
+accepted: a value, a cell, deleted rows go back. The same for a dialog callback, a command of a progress window, and an answer
+that cannot be sent (a list with something else than units, a value whose own `__getstate__` raises). An agent (§23) gets the
+exception as `isError`.
+
 Common helper methods:
 - `unit.accept(value)` for standard value assignment path
 - `user.set_screen("Screen Name")` for navigation
@@ -1149,7 +1156,7 @@ blocks = [controls]
 - For DB-backed `Table`, `config.db_path` (or `UNISI_DB_PATH`) must be set; otherwise creation fails.
 - If a handler is missing, `changed` events assign incoming value directly.
 - Dialog remains active if callback returns message/update that keeps it open.
-- `prepare()` runs when screen is displayed and is appropriate for sync/rebuild logic.
+- `prepare()` runs when screen is displayed and is appropriate for sync/rebuild logic. If it raises on a switch, the screen is shown and the error over it.
 -  A standout feature of HTML component is its interactive zoom capability: by including a scale property (e.g., "scale": 1) in your data configuration, a slider control will automatically render above the content. This allows end-users to dynamically scale the entire HTML block—including text, images, and layout—from 0.5x to 3.0x. 
 - An `HTML` unit's content keeps off its edges (8px above and below, 12px at the sides), and its scroll bars — as a `Tree`'s and a
   list's — show whenever the content does not fit, without a hover, each thumb in the middle of its track. Its name and the

@@ -61,9 +61,15 @@ class Block(Unit):
             self.close = close      
 
     def __setattr__(self, name, value):      
+        if name != 'value' or not getattr(self, '_user', None):
+            return super().__setattr__(name, value)
+        old = self.value
         super().__setattr__(name, value)
-        if name == 'value' and getattr(self, '_user', None):
-            self.set_reactivity(self._user)  
+        try:
+            self.set_reactivity(self._user)
+        except Exception:       # not units: the screen stays as it was, the session goes on with it
+            super().__setattr__(name, old)
+            raise
 
     def set_reactivity(self, user, override = False):
         self._user = user

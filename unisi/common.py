@@ -44,7 +44,7 @@ async def call_anysync(handler, *params):
 
 def strpath(path):
     "array path to string"
-    return '@'.join(path)
+    return '@'.join(map(str, path)) if isinstance(path, (list, tuple)) else str(path)
 
 def compose_handlers(*handlers):
     async def compose(obj, value):

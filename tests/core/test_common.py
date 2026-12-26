@@ -183,6 +183,10 @@ class TestStrpath:
     def test_empty_list(self):
         assert strpath([]) == ""
 
+    def test_what_is_no_path_is_shown_as_it_is(self):
+        # it is what the log and an error say of a message: a wrong path must not fail there once more
+        assert [strpath(path) for path in ([1, "Root"], 5, None)] == ["1@Root", "5", "None"]
+
 
 class TestComposeHandlers:
     @pytest.mark.asyncio

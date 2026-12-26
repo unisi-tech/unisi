@@ -189,6 +189,15 @@ edit specifically, is how the client learns to roll the field back to its
 pre-edit value — the unit comes back with its *old* value, since the
 handler never accepted the new one.
 
+An exception of a handler is answered with an `error` as well, and so is an
+answer the server can't send: `value` is `"Save@B1 has failed: ValueError:
+..."` (with `screens` set in `config.py`, only `"Save@B1 has failed"`),
+`updates` — what the handler had changed by then, and the unit of the message
+if the client shows what the server has not accepted: a value, an edited
+cell, deleted rows. The connection stays open, the next message is processed
+as usual. To a `get`, `complete` or `append` this `error` comes in place of
+their own answer: a client that waits for one stops waiting.
+
 ### 3.5 Screen switch
 
 Handled through the normal client→server envelope (4.1), not a distinct
@@ -219,8 +228,8 @@ message (3.1) with `"reload": true`.
   reports `user.progress`, say) is running, a screen switch (4.3) and the
   events the user still makes on the old screen queue up behind it. By the
   time they are processed the session is on the new screen, where the same
-  `path` names another element, a block, or nothing — and a scalar `value`
-  assigned to a block raised an error that closed the connection. So **the
+  `path` names another element, a block, or nothing — the value would go to
+  an element the user has not touched, or fail. So **the
   server ignores an element event whose `screen` is not the session's
   current screen** and answers it like any message that changed nothing
   (3.2): `null`, or the pending updates. The same event is processed again
@@ -345,6 +354,7 @@ beyond those.
 |---|---|
 | `{"path":[name,...],"event":"changed","value":v}`, handler accepts | `null`, or `update` with any *other* units that changed as a side effect |
 | same, handler rejects (`Error`/`Warning`/`Info`) | matching `type`, `updates` containing the rolled-back unit |
+| same, handler raises an exception | `error`, `updates` as for a rejection; the connection stays open |
 | `path` doesn't resolve on this session's screen | `error`, `updates: []` |
 | `{"path":["root"],"event":"changed","value":"ScreenName"}` | full `screen`, `reload: true` |
 | `{"path":[name,"B"],"event":"get","value":<int>}` on a DB-backed table | `get`, `value.data` = that page's rows |

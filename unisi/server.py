@@ -334,9 +334,15 @@ async def websocket_handler(request):
                 if type(res) != str:
                     prepared = user.prepare_result(res, persist=persist)
                     res = toJson(prepared)
+            except Exception as e:  # an answer that can not be made is an error too: the page waits for one
+                if res is user.active_dialog:
+                    user.active_dialog = None       # it is not open: the page has not got it
+                prepared = user.failure('The answer can not be sent', e)
+                res = toJson(prepared)
+            try:
                 await ws.send_str(res)
-            except:
-                pass
+            except Exception:
+                pass                # the page is gone
             return prepared
 
         async def switch(new_user):
@@ -404,7 +410,7 @@ async def websocket_handler(request):
                                 for raw_submessage in raw_message:
                                     message = ReceivedMessage(raw_submessage)
                                     private = private or is_admin_message(user, message)
-                                    sub_result = await user.result4message(message)
+                                    sub_result = await user.answer4message(message)
                                     if sub_result is not None:
                                         result = sub_result
                             else:                                
@@ -415,32 +421,35 @@ async def websocket_handler(request):
                                 await ws.close()
                                 continue
                             private = is_admin_message(user, message)
-                            result = await user.result4message(message)                    
+                            result = await user.answer4message(message)
                         # the response (and its reflect() below) closes a progress window without
                         # commands: a page that comes to the session from now on must not get it
                         user.request_answered()
                         units = user.session_changes()      # the handler's side effects, wherever they were registered
                         prepared = await send(result)
-                        if message and not private:
-                            if recorder.record_file:
-                                # Reuse the exact object send() just prepared (and sent)
-                                # instead of calling prepare_result() a second time: that
-                                # function unconditionally drains changed_units/touched_units
-                                # before returning (see its own docstring), so a second call
-                                # on the same raw `result` would see those already emptied by
-                                # the call send() just made and silently capture an
-                                # incomplete/None response instead of what the client
-                                # actually received -- which used to make recorded autotest
-                                # fixtures wrong for exactly the common case (a handler
-                                # returning None, with the real update carried via
-                                # changed_units) that autotest exists to verify.
-                                recorder.accept(message, prepared)
-                            # persist=False: same reason -- changed_units/touched_units are
-                            # already drained by send(result), so a real persist pass here
-                            # would just be recomputing keyed-persist keys against nothing.
-                            await user.reflect(message, result, persist=False, units=units)
-                        if dbupdates:
-                            await user.sync_dbupdates()                       
+                        try:
+                            if message and not private:
+                                if recorder.record_file:
+                                    # Reuse the exact object send() just prepared (and sent)
+                                    # instead of calling prepare_result() a second time: that
+                                    # function unconditionally drains changed_units/touched_units
+                                    # before returning (see its own docstring), so a second call
+                                    # on the same raw `result` would see those already emptied by
+                                    # the call send() just made and silently capture an
+                                    # incomplete/None response instead of what the client
+                                    # actually received -- which used to make recorded autotest
+                                    # fixtures wrong for exactly the common case (a handler
+                                    # returning None, with the real update carried via
+                                    # changed_units) that autotest exists to verify.
+                                    recorder.accept(message, prepared)
+                                # persist=False: same reason -- changed_units/touched_units are
+                                # already drained by send(result), so a real persist pass here
+                                # would just be recomputing keyed-persist keys against nothing.
+                                await user.reflect(message, result, persist=False, units=units)
+                            if dbupdates:
+                                await user.sync_dbupdates()
+                        except Exception:       # what the others get: the page has its answer, it does not lose its session
+                            user.log(traceback.format_exc())
                 elif msg.type == WSMsgType.ERROR:
                     user.log('ws connection closed with exception %s' % ws.exception())
         except ConnectionResetError:
