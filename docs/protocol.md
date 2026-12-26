@@ -300,8 +300,7 @@ messages answer nothing: they carry `"push": true` (2).
 - `event` — the handler name to invoke: `"changed"` covers the vast
   majority of interactions (any value edit, click, selection); `Table`
   units also accept `"get"` (3.3), `"append"`, `"delete"`, and others a
-  given table was constructed with hooks for. The cross of a `closable`
-  block sends `"close"`, and its `path` is the one name of the block: `["B1"]`.
+  given table was constructed with hooks for.
 - `value` — whatever that event expects: the new field value for
   `"changed"`, a row index for `"get"`, etc.
 - `rows` (optional) — for a DB-backed `Table`: the last cells of the rows whose
@@ -359,7 +358,7 @@ messages answer nothing: they carry `"push": true` (2).
   `session`, the id of the session, and a file is uploaded by
   `POST /?session=<that id>` (multipart, as `POST /` otherwise); the answer is
   the path to send in `changed`. Another event than `changed`, `update`,
-  `modify`, `append`, `delete`, `complete`, `get`, `close`, `filter`, `search`,
+  `modify`, `append`, `delete`, `complete`, `get`, `filter`, `search`,
   `editing` or one the app has a handler for is answered with an `error`, and so
   is a path that was not uploaded by the session.
 

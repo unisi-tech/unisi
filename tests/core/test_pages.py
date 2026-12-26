@@ -241,20 +241,6 @@ async def test_a_changed_screen_goes_to_all_its_pages_once(open_pages, acting, a
     assert await pages[2].ws.receive_json(timeout=5) is None    # a page on another screen has got nothing
 
 
-@pytest.mark.parametrize("screens", [("Home",), ("Home", "Home"), ("Other", "Home")], ids=["alone", "two pages", "the first is elsewhere"])
-async def test_the_cross_of_a_block_closes_it_in_all_the_pages(open_pages, screens):
-    # its path is one name, and that ended the connection
-    pages = await open_pages(*screens)
-    page, home = pages[-1], pages[-1].view.screen_module
-    page.view.screen.blocks = [home.root, Block("Extra", Edit("Inside", ""), closable=True)]
-    page.view.screen.set_reactivity(pages[0].view)
-    await page.say(["Extra"], True, event="close")
-    for shown in pages if screens[0] == "Home" else [page]:
-        assert [block["name"] for block in (await shown.until("screen"))["blocks"]] == ["Root"]
-    await page.say(["Extra"], True, event="close")              # it is closed already
-    assert "does not exist" in (await page.until("error"))["value"]
-
-
 async def test_an_answer_to_a_query_is_only_for_the_page_that_asks(open_pages):
     first, second = await open_pages("Home", "Home")
     root = first.view.screen_module.root

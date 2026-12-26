@@ -1,6 +1,6 @@
 # Copyright © 2024 UNISI Tech. All rights reserved.
 from .units import *
-from .common import pretty4, flatten, delete_unit, close_message
+from .common import pretty4, flatten
 from numbers import Number
         
 class Block(Unit):    
@@ -48,18 +48,6 @@ class Block(Unit):
                 else:
                     elem.llm = None
                     print(f'Empty dependency list for llm calculation for {elem.name} {elem.type}!')
-        
-        if hasattr(self,'closable'):        
-            def close(*_):
-                # the view that acts: `_user`, the first one of the session (it has compiled the screen), may show another screen
-                user = Unishare.context_user() or self._user
-                blocks = user.screen.blocks
-                if isinstance(blocks, ChangedProxy):
-                    blocks = blocks._obj
-                found, updated = delete_unit(blocks, self.name)
-                if found:
-                    user.screen.blocks = updated
-            self.close = close      
 
     def __setattr__(self, name, value):      
         if name != 'value' or not getattr(self, '_user', None):

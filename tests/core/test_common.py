@@ -1,8 +1,8 @@
 """
 Tests for common.py: the framework's pure-ish primitives -- flatten,
 compose_handlers, ArgObject/ReceivedMessage, Message/TypeMessage and its
-Warning/Error/Info/Answer shortcuts, delete_unit, set_defaults,
-context_object, and a handful of small helpers.
+Warning/Error/Info/Answer shortcuts, set_defaults, context_object, and a
+handful of small helpers.
 
 Almost none of this needs a fixtures_app: these are either plain functions
 operating on plain values, or small classes with no dependency on
@@ -30,7 +30,6 @@ from unisi.common import (
     call_anysync,
     compose_handlers,
     context_object,
-    delete_unit,
     empty_app,
     equal_dicts,
     flatten,
@@ -45,8 +44,8 @@ from unisi.common import (
 
 
 class FakeUnit:
-    """Minimal stand-in for a Unit: delete_unit/compose_handlers only ever
-    touch `.name` (and identity), never anything Unit-specific."""
+    """Minimal stand-in for a Unit: what is tested here only ever touches
+    `.name` (and identity), never anything Unit-specific."""
 
     def __init__(self, name):
         self.name = name
@@ -728,141 +727,6 @@ class TestTypeMessageShortcuts:
         assert ans.type == "complete"
         assert ans.value == "the result"
         assert ans.message is original_msg
-
-
-class TestDeleteUnit:
-    """delete_unit(units, name) -> (found, updated_units): it never
-    mutates `units` in place (a plain list *could* be popped from, but a
-    tuple can't be shrunk, and `units` itself may legitimately be a tuple
-    -- see the function's own docstring) -- every level is rebuilt fresh,
-    and the caller is expected to use the returned `updated_units` rather
-    than the original object.
-
-    delete_unit's only real caller is containers.py's Block.close() (the
-    closable-Block handler); the end-to-end integration with real
-    Block/Screen/User objects -- including the self._user vs.
-    Unishare.context_user() fallback and unwrapping a reactive screen's
-    ChangedProxy-wrapped blocks -- is covered in
-    tests/units/test_containers.py::TestBlockClosable instead of being
-    duplicated here. This class sticks to delete_unit's own contract in
-    isolation, since it's still common.py's own function to cover.
-    """
-
-    def test_deletes_top_level_match_from_a_list(self):
-        a, b, c = FakeUnit("a"), FakeUnit("b"), FakeUnit("c")
-        units = [a, b, c]
-        found, result = delete_unit(units, "b")
-        assert found is True
-        assert result == [a, c]
-        assert units == [a, b, c]  # the original is untouched
-
-    def test_returns_false_when_not_found(self):
-        units = [FakeUnit("a")]
-        found, result = delete_unit(units, "missing")
-        assert found is False
-        assert result == units
-
-    def test_unmatched_call_still_rebuilds_a_fresh_container(self):
-        # "unchanged" means equal contents, not the same list object --
-        # the function always rebuilds, whether or not it found anything.
-        units = [FakeUnit("a")]
-        found, result = delete_unit(units, "missing")
-        assert result is not units
-
-    def test_empty_list_returns_false(self):
-        found, result = delete_unit([], "anything")
-        assert found is False
-        assert result == []
-
-    def test_deletes_from_a_nested_list(self):
-        a, b, c = FakeUnit("a"), FakeUnit("b"), FakeUnit("c")
-        units = [a, [b, c]]
-        found, result = delete_unit(units, "b")
-        assert found is True
-        assert result == [a, [c]]
-        assert units == [a, [b, c]]  # original nested list untouched too
-
-    def test_nested_list_removed_entirely_once_empty(self):
-        a, b = FakeUnit("a"), FakeUnit("b")
-        found, result = delete_unit([a, [b]], "b")
-        assert found is True
-        assert result == [a]
-
-    def test_only_the_first_match_is_removed(self):
-        a1 = FakeUnit("dup")
-        a2 = FakeUnit("dup")
-        found, result = delete_unit([a1, a2], "dup")
-        assert found is True
-        assert result == [a2]
-
-    def test_stops_after_first_deletion_in_nested_structure(self):
-        a, b, c = FakeUnit("x"), FakeUnit("y"), FakeUnit("x")
-        found, result = delete_unit([[a], [b, c]], "x")
-        assert found is True
-        # [a] becomes [] once `a` is removed, and the emptied sublist is
-        # itself pruned from the parent -- so the *second* "x" (c, inside
-        # the second sublist) is left completely untouched.
-        assert result == [[b, c]]
-
-    def test_nested_tuple_child_is_deleted_without_crashing(self):
-        """Regression test: a nested *tuple* group used to crash with
-        AttributeError ('tuple' object has no attribute 'pop') the moment
-        the target was found directly inside it, back when delete_unit
-        mutated in place. docs/voicecom.md documents that screen.blocks
-        (and, by the same isinstance(x, list | tuple) convention used
-        throughout units.py/containers.py, any nested layout group) may
-        legitimately be a tuple rather than a list, so this is a real,
-        reachable shape, not a synthetic one.
-        """
-        a, b, c = FakeUnit("a"), FakeUnit("b"), FakeUnit("c")
-        found, result = delete_unit([a, (b, c)], "b")
-        assert found is True
-        assert result == [a, (c,)]
-
-    def test_nested_tuple_emptied_by_deletion_is_removed_from_parent(self):
-        a, b = FakeUnit("a"), FakeUnit("b")
-        found, result = delete_unit([a, (b,)], "b")
-        assert found is True
-        assert result == [a]
-
-    def test_nested_tuple_sibling_survives_as_a_tuple(self):
-        # The rebuilt slot is a *new* tuple, not silently turned into a
-        # list -- callers relying on isinstance(x, tuple) for that slot
-        # elsewhere must keep seeing a tuple.
-        a, b, c = FakeUnit("a"), FakeUnit("b"), FakeUnit("c")
-        found, result = delete_unit([(a, b, c)], "b")
-        assert found is True
-        assert isinstance(result[0], tuple)
-        assert result[0] == (a, c)
-
-    def test_top_level_tuple_is_supported(self):
-        """The new, non-mutating design's main advantage over popping in
-        place: `units` itself can be a tuple, not just something nested
-        inside a list -- e.g. a screen module written as
-        `blocks = block_a, block_b` (a bare tuple), which docs/voicecom.md
-        confirms is a legitimate shape for screen.blocks.
-        """
-        a, b, c = FakeUnit("a"), FakeUnit("b"), FakeUnit("c")
-        found, result = delete_unit((a, b, c), "b")
-        assert found is True
-        assert result == (a, c)
-        assert isinstance(result, tuple)
-
-    def test_top_level_tuple_not_found_stays_a_tuple(self):
-        a = FakeUnit("a")
-        found, result = delete_unit((a,), "missing")
-        assert found is False
-        assert result == (a,)
-        assert isinstance(result, tuple)
-
-    def test_deeply_nested_tuple_inside_list_inside_tuple(self):
-        a, b, sibling = FakeUnit("a"), FakeUnit("b"), FakeUnit("sibling")
-        inner = [a, b]
-        units = (sibling, inner)
-        found, result = delete_unit(units, "a")
-        assert found is True
-        assert result == (sibling, [b])
-        assert inner == [a, b]  # the original inner list is untouched
 
 
 class TestEmptyApp:

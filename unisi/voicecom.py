@@ -161,7 +161,6 @@ class VoiceCom:
             self.input,
             self.context_list,
             self.command_list,
-            closable=True,
             icon="mic",
         )
         block.set_reactivity(user)

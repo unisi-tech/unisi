@@ -1,15 +1,9 @@
 # Copyright © 2024 UNISI Tech. All rights reserved.
 """
-Unit tests for unisi/containers.py: Block, ParamBlock, Dialog, Screen -- and,
-alongside Block's closable machinery, common.py's delete_unit() helper (its
-only caller is Block.close(), so it's covered here rather than in a
-standalone file for one small function).
+Unit tests for unisi/containers.py: Block, ParamBlock, Dialog, Screen.
 
 Layout
 ──────
-TestDeleteUnit                  -- delete_unit() in isolation: list/tuple/
-                                    nested containers, not-found, first-
-                                    match-only semantics.
 TestBlockConstruction           -- name/type/value/options wiring.
 TestBlockScaler                 -- the three scaler=True branches (empty,
                                     already-nested-list, flat).
@@ -19,9 +13,6 @@ TestBlockReactivity             -- set_reactivity propagation, and
                                     __setattr__ re-triggering it when
                                     .value is reassigned on a live block.
 TestBlockFindParamsCompactView  -- find(), params, compact_view.
-TestBlockClosable                -- close(): self._user vs. the
-                                    Unishare.context_user() fallback, and
-                                    removal from list/tuple/nested screens.
 TestParamBlockValueDispatch      -- every case in the params.setter
                                     match/case (Switch/Edit/Range/Select/
                                     Tree/nested ParamBlock/skips/raises).
@@ -34,7 +25,7 @@ TestDialog                       -- construction, button wiring,
                                     dialog_command_handler.
 TestScreen                       -- construction, set_reactivity fan-out.
 
-Regression tests for the three bugs fixed alongside this suite are labelled
+Regression tests for the two bugs fixed alongside this suite are labelled
 `test_regression_*` (matching tests/units/test_units.py's convention):
 
   * Block(..., scaler=True) with a flat (non-nested-list) set of elements
@@ -43,12 +34,6 @@ Regression tests for the three bugs fixed alongside this suite are labelled
     `self.value[0][0] is self.value`, a circular structure that sent the
     very next line (`for elem in flatten(self.value)`) into unbounded
     recursion -- see TestBlockScaler.
-  * delete_unit() mutated its container via `.pop()`, which raises
-    AttributeError when that container is a tuple rather than a list.
-    screen.blocks legitimately can *be* a tuple (e.g. a screen module
-    writing `blocks = block_a, block_b`, as unisi's own
-    test_apps/blocks/screens/main.py does) -- see TestDeleteUnit and
-    TestBlockClosable.
   * ParamBlock('Block name', name='a data field') raised "got multiple
     values for argument 'name'": the constructor's own `name` parameter
     (the block's name) collided with a same-named entry meant for
@@ -60,96 +45,11 @@ from types import SimpleNamespace
 
 import pytest
 
-from unisi.common import Unishare, TypeMessage, delete_unit
+from unisi.common import Unishare, TypeMessage
 from unisi.users import User
 from unisi.containers import Block, ParamBlock, Dialog, Screen
-from unisi.units import Unit, Edit, Button, Switch, Range, Select, Tree, ContentScaler, ChangedProxy
+from unisi.units import Unit, Edit, Button, Switch, Range, Select, Tree, ContentScaler
 from unisi.tables import Table
-
-
-# ──────────────────────────────────────────────────────────────────────── #
-#  delete_unit (common.py, used only by Block.close)                      #
-# ──────────────────────────────────────────────────────────────────────── #
-
-class TestDeleteUnit:
-    """delete_unit(units, name) -> (found, updated_units). Nothing is
-    mutated in place -- every level is rebuilt so a tuple can be "deleted
-    from" just as well as a list (see module docstring for why the old,
-    mutate-in-place version couldn't do that)."""
-
-    def test_direct_match_in_list(self):
-        a, b = Unit('A'), Unit('B')
-        found, updated = delete_unit([a, b], 'B')
-        assert found is True
-        assert updated == [a]
-
-    def test_original_list_is_not_mutated(self):
-        """The old implementation mutated `units` via .pop(); the new one
-        rebuilds and returns instead, so the caller's original reference
-        is left untouched -- callers must use the returned value."""
-        a, b = Unit('A'), Unit('B')
-        original = [a, b]
-        delete_unit(original, 'B')
-        assert original == [a, b]
-
-    def test_not_found_returns_false_and_equivalent_container(self):
-        a, b = Unit('A'), Unit('B')
-        found, updated = delete_unit([a, b], 'nope')
-        assert found is False
-        assert updated == [a, b]
-
-    def test_regression_direct_match_in_top_level_tuple(self):
-        """Previously crashed: `screen.blocks = block_a, block_b` (a bare
-        tuple, exactly what test_apps/blocks/screens/main.py's
-        `blocks= [block,bottom_block],config_area` produces) with the
-        closable block as a *direct* tuple entry -- delete_unit tried
-        `tuple_instance.pop(i)`, which doesn't exist on tuples."""
-        a, b = Unit('A'), Unit('B')
-        found, updated = delete_unit((a, b), 'B')
-        assert found is True
-        assert updated == (a,)
-        assert isinstance(updated, tuple)
-
-    def test_regression_match_inside_nested_tuple(self):
-        b, c = Unit('B'), Unit('C')
-        a = Unit('A')
-        found, updated = delete_unit([a, (b, c)], 'C')
-        assert found is True
-        assert updated == [a, (b,)]
-        assert isinstance(updated[1], tuple)
-
-    def test_empty_sublist_is_dropped_after_removal(self):
-        a, b = Unit('A'), Unit('B')
-        found, updated = delete_unit([a, [b]], 'B')
-        assert found is True
-        assert updated == [a]
-
-    def test_empty_subtuple_is_dropped_after_removal(self):
-        a, b = Unit('A'), Unit('B')
-        found, updated = delete_unit([a, (b,)], 'B')
-        assert found is True
-        assert updated == [a]
-
-    def test_only_the_first_match_is_removed(self):
-        """Two units happen to share a name (name collisions aren't
-        prevented elsewhere) -- only the first, in depth-first left-to-
-        right order, is removed."""
-        first = Unit('dup')
-        second = Unit('dup')
-        tail = Unit('tail')
-        found, updated = delete_unit([[first], second, tail], 'dup')
-        assert found is True
-        # first is inside a sublist that's now empty and gets dropped;
-        # second (same name, encountered later) is untouched.
-        assert updated == [second, tail]
-
-    def test_deeply_nested_match(self):
-        target = Unit('deep')
-        a, b, c = Unit('a'), Unit('b'), Unit('c')
-        tree = [a, [b, [target, c]]]
-        found, updated = delete_unit(tree, 'deep')
-        assert found is True
-        assert updated == [a, [b, [c]]]
 
 
 # ──────────────────────────────────────────────────────────────────────── #
@@ -177,15 +77,6 @@ class TestBlockConstruction:
         a, b, c = Unit('a'), Unit('b'), Unit('c')
         block = Block('B', [a, b], c)
         assert block.value == [[a, b], c]
-
-    def test_closable_option_installs_close_method(self):
-        block = Block('B', Unit('x'), closable=True)
-        assert callable(block.close)
-
-    def test_not_closable_by_default(self):
-        block = Block('B', Unit('x'))
-        assert not hasattr(block, 'close')
-
 
 # ──────────────────────────────────────────────────────────────────────── #
 #  Block scaler=True wiring                                               #
@@ -386,84 +277,6 @@ class TestBlockFindParamsCompactView:
         a, b = Edit('A', 1), Edit('B', 2)
         block = Block('B', a, b)
         assert block.compact_view == 'A : 1,B : 2'
-
-
-# ──────────────────────────────────────────────────────────────────────── #
-#  Block.closable / close()                                               #
-# ──────────────────────────────────────────────────────────────────────── #
-
-class TestBlockClosable:
-    """close() reads `self._user` if set, else falls back to
-    Unishare.context_user() -- exercised via a small local stand-in
-    (rather than tests/units/conftest.py's FakeUser, which deliberately
-    has no `.screen`) since that's specifically what's under test here."""
-
-    def make_screen_user(self, blocks):
-        screen = SimpleNamespace(blocks=blocks, toolbar=[])
-        user = SimpleNamespace(screen=screen, register_changed_unit=lambda *a, **k: None)
-        return user
-
-    def test_close_removes_itself_from_a_list(self):
-        target = Block('closeme', Unit('x'), closable=True)
-        keep = Block('keep', Unit('y'))
-        user = self.make_screen_user([keep, target])
-        target._user = user
-
-        target.close()
-        assert user.screen.blocks == [keep]
-
-    def test_regression_close_removes_itself_from_a_top_level_tuple(self):
-        """Regression: screen.blocks as a bare tuple (the
-        `blocks = block_a, block_b` idiom) with the closable block as a
-        direct tuple entry used to crash -- see TestDeleteUnit."""
-        target = Block('closeme', Unit('x'), closable=True)
-        keep = Block('keep', Unit('y'))
-        user = self.make_screen_user((keep, target))
-        target._user = user
-
-        target.close()
-        assert user.screen.blocks == (keep,)
-        assert isinstance(user.screen.blocks, tuple)
-
-    def test_close_falls_back_to_unishare_context_user(self, monkeypatch):
-        target = Block('closeme', Unit('x'), closable=True)
-        keep = Block('keep', Unit('y'))
-        user = self.make_screen_user([keep, target])
-        assert target._user is None  # not set -> must use the fallback
-
-        monkeypatch.setattr(Unishare, 'context_user', lambda: user)
-        target.close()
-        assert user.screen.blocks == [keep]
-
-    def test_close_when_not_found_leaves_blocks_untouched(self):
-        target = Block('closeme', Unit('x'), closable=True)
-        other = Block('other', Unit('y'))
-        user = self.make_screen_user([other])   # target itself isn't in there
-        target._user = user
-
-        original = user.screen.blocks
-        target.close()
-        assert user.screen.blocks is original   # untouched, not even reassigned
-
-    def test_close_on_reactive_screen_unwraps_changed_proxy(self, fake_user):
-        """screen.blocks is a ChangedProxy once the screen is reactive
-        (Unit.set_reactivity wraps every non-atomic attribute) -- close()
-        must unwrap it before handing it to delete_unit, and the
-        reassignment must go back through the reactive screen correctly."""
-        screen = Screen('S')
-        target = Block('closeme', Unit('x'), closable=True)
-        keep = Block('keep', Unit('y'))
-        screen.blocks = (keep, target)
-        screen.toolbar = []
-        fake_user.screen = screen
-        screen.set_reactivity(fake_user)
-        target._user = fake_user
-
-        assert isinstance(screen.blocks, ChangedProxy)
-        target.close()
-
-        real = screen.blocks._obj if isinstance(screen.blocks, ChangedProxy) else screen.blocks
-        assert real == (keep,)
 
 
 # ──────────────────────────────────────────────────────────────────────── #

@@ -15,7 +15,7 @@ from pathlib import Path
 import asyncio, logging, traceback
 
 # what a client sends to a unit (docs/protocol.md, 4.1): with `config.screens` nothing else of it can be called or set
-CLIENT_EVENTS = Unit.action_list | {'get', 'close', 'filter', 'search', 'editing'}
+CLIENT_EVENTS = Unit.action_list | {'get', 'filter', 'search', 'editing'}
 # the units whose `changed` brings an event (a click, a remark, the place of a playback), not their value
 EVENT_UNITS = 'html', 'chat', 'video', 'sound'
 
@@ -484,10 +484,7 @@ class User(ModulesMixin, UserPersistMixin):
             for e in self.screen.toolbar:
                 if e.name == elname:
                     return e
-        elif not blnames:   # a block of the top level, by its cross; other paths of one name are no unit's: ["voice"], an answer to a dialog
-            if message.event == 'close':
-                return next((bl for bl in flatten(self.screen.blocks) if bl.name == elname), None)
-        else:
+        elif blnames:       # a path of one name is no unit's: ["voice"], an answer to a dialog
             root_block_name = blnames[-1]
             for bl in flatten(self.blocks):
                 if bl.name == root_block_name:
