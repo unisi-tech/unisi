@@ -35,7 +35,8 @@ class Page:
     def __init__(self, app, ws, path):
         self.app, self.ws, self.path = app, ws, list(path)
         self.log, self.rows, self.screen = [], [], "X"
-        self.unsure = None      # from this row on the page has not the rows that the server tells of: it has deleted some
+        self.value = None       # the numbers of the selected rows, as the server has given them
+        self.mine = set()       # the keys of the rows that the page has taken away, and has no answer yet
 
     @property
     def shows(self):
@@ -51,7 +52,7 @@ class Page:
         message = await self.ws.receive_json(timeout=5)
         self.log.append(message)
         if message is None or not message.get("push"):
-            self.unsure = None
+            self.mine = set()
         if message:
             self.apply(message)
         return message
@@ -72,7 +73,7 @@ class Page:
 
     def told(self, since=0):
         """the changes that came one by one: (update, index)"""
-        return [(m["update"], m["index"]) for m in self.log[since:] if m and m["type"] == "action" and "update" in m]
+        return [(m["update"], m.get("index")) for m in self.log[since:] if m and m["type"] == "action" and "update" in m]
 
     def tables(self, value):
         if isinstance(value, list):
@@ -95,21 +96,43 @@ class Page:
             for table in self.tables(message):
                 rows = self.rows = [*table["rows"]["data"]]
                 rows += [None] * (table["rows"]["length"] - len(rows))
+                self.value = table["value"]
         elif "update" in message and message["path"] == self.path:
-            update, index, data = message["update"], message["index"], message.get("data")
-            if self.unsure is not None:     # which row it is the page can not tell: these are read again
-                length = message["length"] if update == "updates" else len(rows) + {"delete": -1, "update": 0, "add": 1}[update]
-                self.unsure = min(self.unsure, index)
-                rows[self.unsure:] = [None] * (length - self.unsure)
-            elif update == "delete":
+            self.change(message["update"], message.get("index"), message)
+
+    def change(self, update, index, message):
+        """What somebody else has changed"""
+        rows, data = self.rows, message.get("data")
+        if update == "value":
+            self.value = message["value"]
+        elif update == "updates":
+            if self.mine and "added" in message:        # `index` and `length` count the rows that the page has taken away
+                rows += [None] * message["added"]
+                return
+            rows[index:index + len(data)] = data
+            del rows[message["length"]:]
+            rows += [None] * (message["length"] - len(rows))
+        else:
+            if self.mine:       # ... so the row is found by its key
+                index = self.place(update, message["key"] if update == "delete" else data[-1])
+            if index is None:
+                return
+            if update == "delete":
                 del rows[index]
-            elif update == "updates":
-                rows[index:index + len(data)] = data
-                del rows[message["length"]:]
-                rows += [None] * (message["length"] - len(rows))
             else:
                 rows += [None] * (index + 1 - len(rows))
                 rows[index] = data
+
+    def place(self, update, key):
+        """The number of the row here, None if the page has not got it"""
+        keys = [row and row[-1] for row in self.rows]
+        if key in keys:
+            return keys.index(key)
+        if update != "delete":
+            return len(keys) if update == "add" else None
+        # (the rows are in the order of their keys; the one before the next that is known has not been read)
+        after = next((i for i, other in enumerate(keys) if other and other > key), len(keys))
+        return after - 1 if key not in self.mine and after and keys[after - 1] is None else None
 
     # -- what the user does
 
@@ -130,9 +153,9 @@ class Page:
 
     def taken(self, *numbers):
         """the page takes the rows away -> the value of the message"""
+        self.mine.update(self.keys(*numbers))
         for number in sorted(numbers, reverse=True):
             del self.rows[number]
-        self.unsure = min(numbers)
         return list(numbers) if len(numbers) > 1 else numbers[0]
 
     async def delete(self, *numbers, **more):

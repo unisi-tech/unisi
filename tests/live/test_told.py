@@ -49,7 +49,7 @@ async def test_the_messages(run):
     await b.sync()
     where = {"path": ["T", "B", "Outer"], "element": "T", "block": "Outer"}
     assert b.log[since:-1] == [{"type": "action", "push": True, **change, **where} for change in (
-        {"update": "delete", "index": 5}, {"update": "update", "index": 1, "data": ["new", 1, 2]},
+        {"update": "delete", "index": 5, "key": 6}, {"update": "update", "index": 1, "data": ["new", 1, 2]},
         {"update": "add", "index": 24, "data": row})]
 
 

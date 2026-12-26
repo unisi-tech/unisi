@@ -3,9 +3,10 @@
 of the tables that it shows, for one."""
 import asyncio, concurrent.futures, traceback
 from collections import deque
-from .common import Message
+from copy import copy
+from .common import Message, ReceivedMessage
 from .dbunits import Dblist, rows_lock
-from .tables import get_chunk
+from .tables import get_chunk, present_value
 from .tojson import toJson
 from .utils import iter_layout_units
 
@@ -42,6 +43,7 @@ class Shown:
     def __init__(self, page, unit):
         self.page, self.unit, self.rows = page, unit, unit.rows
         self.append = None      # the message of the page that asks for a new row, while the server is at it
+        self.chosen = None      # ... and it has selected rows: (what gives the numbers they have by then, what the page takes them for)
         self.later = []         # what is told after the answer to a message of the page
         self.renew()
 
@@ -72,14 +74,16 @@ class Shown:
         match message.event:
             case 'append':
                 self.append = message
+            case 'changed' if message.rows is not None:
+                numbers = value if isinstance(value, list) else [] if value is None else [value]
+                now = ReceivedMessage({**vars(message), 'value': value, 'rows': keys(*numbers)})
+                # (it may not know them: others change the rows meanwhile, and the table that it has got may be without some)
+                self.chosen = lambda: present_value(self.unit, now)[0], ...
             case 'delete':
-                taken = keys(*value) if isinstance(value, (list, tuple)) else keys(value)
-                told = [key for change, key in self.news + self.later if change and change['update'] == 'delete']
-                if lost := [key for key in message.rows or () if key not in taken]:         # others have deleted them
-                    taken += [key for key in lost if key in told]
-                    if any(key not in told for key in lost):    # it has taken away one more when it was told of that
-                        self.later = [WHOLE]
-                self.gone.update(taken)
+                self.gone.update(keys(*value) if isinstance(value, list) else keys(value))
+                # (others have deleted some of its rows before, and what is told of that has not gone yet)
+                self.gone.update(key for change, key in self.news + self.later
+                                 if change and change['update'] == 'delete' and key in (message.rows or ()))
                 for news in self.news, self.later:      # they have not gone yet: the page gets them when the rows are not there
                     waiting, news[:] = news[:], []
                     for change, key in waiting:
@@ -135,7 +139,11 @@ class Shown:
         if self.gone:               # they are not deleted: the page has to show them
             self.later = [WHOLE]
         self.news += self.later
-        self.append, self.later = None, []
+        if self.chosen:
+            numbers, known = self.chosen
+            if (value := numbers()) != known:
+                self.news.append((dict(type='action', update='value', value=value), None))
+        self.append, self.chosen, self.later = None, None, []
         self.gone, self.typed, self.kept = set(), {}, {}
 
     def messages(self):
@@ -150,7 +158,8 @@ class Shown:
         if not (path := user.find_path(self.unit)):
             self.page.forget(self)      # it is there no more: a dialog is closed, a block has other units
             return []
-        if WHOLE in news or self.rows.cache is not None:    # (a selection has numbers of its own)
+        # (a selection has numbers of its own)
+        if WHOLE in news or self.rows.cache is not None and any(change['update'] != 'value' for change, _ in news):
             self.renew()
             return [Message(self.unit, user=user)]
         return [{**change, 'path': path, 'element': path[0], 'block': path[-1]} for change, _ in news]
@@ -234,6 +243,8 @@ class Page:
                 self.forget(*filter(None, [shown]))
             elif shown:
                 shown.renew()
+                if shown.chosen:            # what is selected the page takes from there
+                    shown.chosen = lambda unit=unit: unit.value, copy(unit.value)
             else:
                 self.tables[unit] = Shown(self, unit)
 

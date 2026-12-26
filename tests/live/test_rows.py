@@ -2,6 +2,8 @@
 Two users at the same rows: what one of them has selected, edits or deletes stays the same row while the other deletes those above it
 (docs/protocol.md 4.1, `rows`; docs/persistent_tables.md 3.8).
 """
+import asyncio
+
 import pytest
 
 from conftest import TABLE
@@ -117,6 +119,8 @@ async def test_changed(run, source, value, there):
     app, a = await late(run, SOURCE[source])
     await a.say(value, rows=a.keys(*(value if isinstance(value, list) else [value])))
     assert heard(app) == [("changed", there)] and app.users[0].screen_module.t.value == there
+    await a.sync()
+    assert a.value == there and a.told()[-1] == ("value", None)
 
 
 async def test_nothing_is_selected(run):
@@ -193,6 +197,8 @@ async def test_without_rows_a_number_is_a_number(run):
     app, a = await late(run)
     await a.say(10)
     assert heard(app) == [("changed", 10)] and chosen(app) == ["n11"]
+    await a.sync()
+    assert a.told() == [("delete", 5)]
 
 
 async def test_the_rows_that_are_found(run):
@@ -203,8 +209,90 @@ async def test_the_rows_that_are_found(run):
     await a.send("n2", "search")
     await a.say(20, rows=keys[:1])
     assert chosen(app) == ["n20"] and app.users[0].screen_module.t.value == 1
+    since = len(a.log)
+    await a.answer()
+    await a.sync()
+    assert a.value == 1 and not any(a.tables(message) for message in a.log[since:])     # that alone: the rows are the same
     await a.say(12, rows=keys[1:])
     assert chosen(app) == []
+
+
+# ── where the selected rows are ─────────────────────────────────────────────────────────────────────────────────
+
+def choosing(work, source=PLAIN):
+    """the handler of what is selected does this"""
+    return source.replace("t.modify =", f"""
+go = asyncio.Event()
+async def choose(table, value):
+    log.append(('changed', value))
+    {work}
+t.changed = choose
+t.modify =""")
+
+
+@pytest.mark.parametrize("value, delete, there", [(10, 5, 9), (10, 10, None), (10, 15, 10), ([12, 3], 5, [11, 3]), ([12, 3], 3, [11])])
+async def test_the_rows_are_told_where_they_are_when_the_answer_goes(run, value, delete, there):
+    """Another user deletes a row while the handler is at work, before it does its own and after that."""
+    several = isinstance(value, list)
+    app = await run(choosing("table.value = value; await go.wait()", MANY if several else PLAIN))
+    a, b = await app.pages(2)
+    await a.send(value, rows=a.keys(*(value if several else [value])))
+    while not heard(app):
+        await asyncio.sleep(.001)
+    await b.delete(delete)
+    app.users[0].screen_module.go.set()
+    await a.answer()
+    await a.sync()
+    assert a.value == there == app.users[0].screen_module.t.value
+
+
+@pytest.mark.parametrize("work, there, told", [
+    ("await user.progress('...', table); table.value = value", 10, True),       # the page has got the table as it was before
+    ("table.value = value; await user.progress('...', table)", 10, False),
+    ("await user.progress('...', table)", None, False),                         # it does not take it
+    ("table.value = 3; return table", 3, False), ("table.value = value; return table", 10, False), ("table.value = value", 10, True)])
+async def test_what_is_selected_is_in_the_table_that_the_handler_shows(run, work, there, told):
+    app = await run(choosing(work))
+    a = await app.open()
+    await a.say(10, rows=a.keys(10))
+    await a.sync()
+    await a.sync()
+    assert app.users[0].screen_module.t.value == there and a.value == there and a.told() == [("value", None)] * told
+
+
+# ── the page has deleted rows, and the server has not come to it yet ────────────────────────────────────────────
+
+BUSY = PLAIN.replace("blocks = [", """
+go = asyncio.Event()
+async def work(*_): await go.wait()
+def more(*_): t.rows.extend([[f'more{i}', i] for i in range(12)])
+blocks = [Block('C', [Button('Work', work), Button('More', more)]), """)
+
+
+@pytest.mark.parametrize("whole", [True, False], ids=["read", "not read"])
+@pytest.mark.parametrize("does", [lambda b: b.delete(2), lambda b: b.delete(7), lambda b: b.delete(5), lambda b: b.delete(9, 5, 0),
+                                  lambda b: b.delete(12), lambda b: b.delete(24), lambda b: b.edit(3, "new"), lambda b: b.edit(5, "new"),
+                                  lambda b: b.edit(20, "new"), lambda b: b.say("", "append"), lambda b: b.say(None, path=["More", "C"])],
+                         ids=["above", "between", "the same", "several", "below", "the last", "edit above", "edit the same", "edit below",
+                              "append", "append several"])
+async def test_others_change_the_rows_that_the_page_has_not_got_any_more(run, does, whole):
+    """The numbers count the rows that it has taken away: it finds the others by their keys, and nothing has to be read again."""
+    app = await run(BUSY)
+    a, (b, other) = await app.open(whole=whole), await app.pages(2)
+    await a.send(None, path=["Work", "C"])
+    await a.send(a.taken(5, 8), "delete", rows=[6, 9])
+    await does(b)
+    await other.sync()
+    while len(a.told()) < len(other.told()):
+        await a.receive()
+    left = [row for row in other.rows if not row or row[-1] not in (6, 9)]
+    assert len(a.rows) == len(left) and all(None in (row, there) or row == there for row, there in zip(a.rows, left))
+    assert not whole or a.rows.count(None) in (0, 12)       # (the new ones that came several at once)
+    app.users[0].screen_module.go.set()
+    await a.answer()
+    await a.answer()
+    await (await a.sync()).load()
+    assert a.shows == app.names() and not {"n5", "n8"} & {*a.shows}
 
 
 async def test_a_row_that_the_page_has_not_read(run):

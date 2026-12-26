@@ -230,19 +230,21 @@ told of it at once, change by change, in the order they were made. These
 messages answer nothing: they carry `"push": true` (2).
 
 ```json
-{"push": true, "type": "action", "update": "delete", "index": 5,
+{"push": true, "type": "action", "update": "delete", "index": 5, "key": 6,
  "path": ["Items", "B1"], "element": "Items", "block": "B1"}
 {"push": true, "type": "action", "update": "update", "index": 5, "data": ["item5", 7, 6], "path": ["Items", "B1"], ...}
 {"push": true, "type": "action", "update": "add", "index": 25, "data": ["new", 1, 26], ...}
-{"push": true, "type": "action", "update": "updates", "index": 20, "data": [["item20", 20, 21], ...], "length": 37, ...}
+{"push": true, "type": "action", "update": "updates", "index": 20, "data": [["item20", 20, 21], ...], "length": 37, "added": 12, ...}
+{"push": true, "type": "action", "update": "value", "value": 9, ...}
 ```
 
 | `update` | The rows of the table at `path` |
 |---|---|
-| `delete` | the row `index` is not there any more |
+| `delete` | the row `index` is not there any more, `key` was its last cell |
 | `update` | the row `index` is `data` now |
 | `add` | a new row, `data`, at the end: its number is `index` |
-| `updates` | from `index` on they are `data`, and there are `length` of them in all: what lies beyond `data` is read with `get` (3.3) |
+| `updates` | from `index` on they are `data`, and there are `length` of them in all: what lies beyond `data` is read with `get` (3.3). `added` of them are new, at the end; without it all of them are other rows |
+| `value` | the rows of the last `changed` of the page have these numbers now, as `value` of the table has them (below) |
 
 - `path` is as in 3.2; `element` and `block` are its two ends.
 - **A page is not told of what it has done itself**, it shows that before it
@@ -250,8 +252,14 @@ messages answer nothing: they carry `"push": true` (2).
   with `modify`. The row it has asked for with `append` is in the answer. What a
   handler does beyond that comes to it as to the others.
 - **`index` counts the rows as this page has them** after all the messages
-  before this one and without the rows of its own `delete`, answered or not. So
-  a client applies the changes one after another, as they come.
+  before this one, and without the rows of its own `delete`. So a client applies
+  the changes one after another, as they come. But while a `delete` of the page
+  is not answered, the server may have not come to it, and `index` and `length`
+  count the rows that the page has taken away. A client has to find the row by
+  its last cell then: `key`, or the last cell of `data`. If it is one of those
+  that the page has taken away, there is nothing to do. If the page has not read
+  it yet, its place is between those that it has: the rows of a whole table are
+  in the order of their IDs. Of `updates` only `added` is of use then.
 - While an `append` of the page is not answered, what is told from the first new
   row on comes after the answer: the row in the answer always goes to the end
   of what the page has.
@@ -269,6 +277,11 @@ messages answer nothing: they carry `"push": true` (2).
   deleted, the server keeps the same rows selected: the numbers after it are one
   less, and its own drops out. It sends nothing about that: a client does the same
   with its `value` when `delete` comes.
+- After the answer to a `changed` with `rows` (4.1) the page is told where these
+  rows are, with `value`: it may have got the table without them since, and then
+  it can not know. A client that has sent another `changed` or `delete` after that
+  one passes it over. It is not sent if the answer has brought the table: what is
+  selected is there. Without `rows` it is never sent.
 
 ## 4. Client → Server Messages
 

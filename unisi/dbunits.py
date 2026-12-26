@@ -128,6 +128,8 @@ class Dblist:
     def tell(self, update, index, key=None, cell=None, **more):
         """A row has changed (its last cell is *key*, what has changed in it is *cell*) or several have (no key) -> the change."""
         change = dict(type="action", update=update, index=index, **more)
+        if update == "delete":
+            change["key"] = key     # (the other changes have the row)
         for viewer in list(self.viewers):
             viewer.tell(change, key, cell)
         return change
@@ -530,7 +532,7 @@ class Dblist:
             if index + len(rows) != len(self):
                 self.between(ids)
             start, data = self.get_delta_chunk(index)
-            return rows, self.tell("updates", start, data=list(data), length=len(self))
+            return rows, self.tell("updates", start, data=list(data), length=len(self), added=len(rows))
 
     # ------------------------------------------------------------------ #
     #  List-compatible helpers                                             #
