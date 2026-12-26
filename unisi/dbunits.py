@@ -84,7 +84,9 @@ class Dblist:
     # ------------------------------------------------------------------ #
 
     def get_delta_0(self):
-        return self.delta_list[0] if self.cache is None else self.cache[: self.limit]
+        """The first portion of the rows: with it a table goes to a page. Read like any other: a cell edited beyond it
+        drops the portions that were read (_sync_cache), this one too."""
+        return self.get_delta_chunk(0)[1] or []
 
     def __getstate__(self):
         return dict(length=len(self), limit=self.limit, data=self.get_delta_0())
@@ -165,6 +167,11 @@ class Dblist:
             lst = self.dbtable.read_rows(skip=delta_start)
             self.delta_list[delta_start] = lst
         return delta_start, lst
+
+    def reset(self, rows: list) -> None:
+        """Begin anew with *rows*, the first portion just read from the DB."""
+        self.delta_list = {0: rows}
+        self._synced_version = self.dbtable._version
 
     def clean_cache_from(self, delta_start: int):
         """Evict all cached chunks whose start offset is >= *delta_start*."""
@@ -261,10 +268,10 @@ class Dblist:
         limit = self.limit
         next_delta_start = delta_start + limit
         if len(chunk) == limit - 1:
-            # Chunk was fully filled; borrow first row from the next chunk.
+            # Chunk was fully filled; borrow first row from the next chunk -- from the DB, if that one has not been read.
             next_chunk = self.delta_list.get(next_delta_start)
-            if next_chunk:
-                chunk.append(next_chunk[0])
+            chunk.extend(next_chunk[:1] if next_chunk else
+                         self.dbtable.read_rows(limit=1, after=chunk[-1][-1] if chunk else row_id))
             # Chunks beyond the modified one have stale offsets — evict them.
             self.clean_cache_from(next_delta_start)
 

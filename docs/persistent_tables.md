@@ -332,7 +332,8 @@ users.rows = result
 ```
 
 > **Note:** An empty search string (`value = ""`) resets the table to its normal
-> view — `dbtable.init_list()` is called and `dbtable.list` is restored.
+> view: `dbtable.init_list()` reads `dbtable.list` from the DB again, and it is the
+> rows of the table, as of the tables with this `id` in the other sessions.
 
 ---
 

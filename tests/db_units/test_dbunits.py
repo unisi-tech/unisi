@@ -10,6 +10,7 @@ Organisation
   TestBasicAccess         - __len__/__getitem__/slicing/__iter__/__str__
   TestSetItem             - __setitem__ and its guards
   TestDelItem             - __delitem__, incl. the chunk-borrow-on-delete path
+  TestFirstPortion        - __getstate__: the rows a table is sent with
   TestRemovePopInsert     - remove()/pop()/insert()
   TestAppendExtend        - append()/extend(), incl. chunk-boundary regressions
   TestDirectDbtableBypass - self-healing when Dbtable is mutated directly
@@ -273,6 +274,45 @@ class TestDelItem:
 
 
 # ────────────────────────────────────────────────────────────────────────── #
+#  The first portion: the rows a table goes to a page with                    #
+# ────────────────────────────────────────────────────────────────────────── #
+
+class TestFirstPortion:
+    @pytest.fixture
+    def names(self, db):
+        """names() -> the names in the first portion of a table of 7 rows, 3 to a portion"""
+        self.table = db.create_table("T", {"name": "TEXT"}, limit=3)
+        self.table.list.extend([[f"n{i}"] for i in range(7)])
+        return lambda: [row[0] for row in self.table.list.__getstate__()["data"]]
+
+    def test_regression_a_cell_edited_beyond_it_does_not_take_it_away(self, names):
+        """The edit drops the portions that were read, the first one was then taken without reading it again: KeyError: 0,
+        and no page with the table opened any more."""
+        self.table.list.update_cell(5, 0, "edited")
+        assert names() == ["n0", "n1", "n2"]
+
+    def test_regression_it_has_what_was_changed_past_the_list(self, names):
+        self.table.append_row(["n7"])
+        self.table.delete_row(1)
+        assert names() == ["n1", "n2", "n3"]
+
+    def test_regression_it_stays_full_when_the_next_one_was_not_read(self, names):
+        self.table.init_list()          # nothing is read but the first portion, as after a start
+        del self.table.list[1]
+        assert names() == ["n0", "n2", "n3"]
+        del self.table.list[0:3]
+        assert names() == ["n4", "n5", "n6"]
+        del self.table.list[0]
+        assert names() == ["n5", "n6"]
+
+    def test_of_an_empty_table(self, names):
+        self.table.list.clear()
+        assert names() == []
+        self.table.append_row(["again"])
+        assert names() == ["again"]
+
+
+# ────────────────────────────────────────────────────────────────────────── #
 #  remove / pop / insert                                                      #
 # ────────────────────────────────────────────────────────────────────────── #
 
@@ -514,6 +554,18 @@ class TestDirectDbtableBypass:
         t.append_rows([["n1"], ["n2"], ["n3"]])  # bypasses t.list
         assert [r[0] for r in t.list] == ["n0", "n1", "n2", "n3"]
 
+    def test_init_list_reads_the_same_list_again(self, db):
+        """It is the rows of the tables of all the sessions: with a second list some of them kept the old one."""
+        t = db.create_table("T", {"name": "TEXT"}, limit=2)
+        t.list.extend([["n0"], ["n1"], ["n2"]])
+        t.list.link = link = (None, [], None)
+        shown = t.list
+        db.execute("UPDATE T SET name = 'by another process' WHERE ID = 1")
+        db.execute("DELETE FROM T WHERE ID = 3")
+        t.init_list()
+        assert t.list is shown and shown.link is link
+        assert [r[0] for r in shown] == ["by another process", "n1"]
+
     def test_direct_clear_bypass(self, db):
         t = db.create_table("T", {"name": "TEXT"})
         t.list.append(["n0"])
@@ -676,7 +728,9 @@ class TestChunkingStress:
             else:
                 continue
 
-            actual = [r[0] for r in t.list]
+            first = [r[0] for r in t.list.__getstate__()["data"]]
+            assert first == reference[:limit], f"seed={seed} limit={limit} op#{op_index}={op}: the first portion is {first}"
+            actual = [r[0] for r in t.list] if rng.random() < .5 else reference     # the portions are not always read
             assert actual == reference, (
                 f"seed={seed} limit={limit} op#{op_index}={op}: "
                 f"expected {reference}, got {actual}"

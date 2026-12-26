@@ -951,6 +951,8 @@ class Dbtable:
         # chunk cache was left behind by a mutation that didn't go through
         # the Dblist API -- see Dblist.get_delta_chunk.
         self._version = 0
+        self.length = 0
+        self.list = Dblist(self, [])
         self.init_list()
 
     def _bump_version(self) -> None:
@@ -1017,6 +1019,8 @@ class Dbtable:
     # ── list initialisation ──────────────────────────────────────────────── #
 
     def init_list(self):
+        """Read self.list from the DB again. The list stays the same one: it is the rows of the tables of all the
+        sessions, and with a second list the changes made through one of them would not come into the other."""
         rows = self.read_rows(limit=self.limit)
         length = len(rows)
         if length == self.limit:
@@ -1024,16 +1028,19 @@ class Dbtable:
             self.length = cnt[0][0] if cnt else 0
         else:
             self.length = length
-        self.list = Dblist(self, rows)
+        self.list.reset(rows)
 
     # ── read ─────────────────────────────────────────────────────────────── #
 
-    def read_rows(self, skip: int = 0, limit: int = 0) -> list[list]:
+    def read_rows(self, skip: int = 0, limit: int = 0, after: int = None) -> list[list]:
+        """*limit* rows (a portion by default) in the order of their IDs, without the first *skip* of them;
+        *after*: only of those that follow the row with this ID."""
         lim = limit if limit else self.limit
+        where, params = ("", ()) if after is None else ("WHERE ID > ? ", (after,))
         cur = self.db.execute(
             f"SELECT {self._select_cols()} FROM [{self.id}] "
-            f"ORDER BY ID LIMIT ? OFFSET ?",
-            (lim, skip),
+            f"{where}ORDER BY ID LIMIT ? OFFSET ?",
+            (*params, lim, skip),
         )
         return [self._row_to_list(r) for r in cur.fetchall()] if cur else []
 

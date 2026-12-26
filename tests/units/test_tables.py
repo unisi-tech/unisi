@@ -915,6 +915,19 @@ class TestTablePersistentBasic:
 
         assert sorted(row[0] for row in t.rows) == ['Alice', 'Bob']
 
+    def test_regression_after_a_search_the_table_has_the_rows_of_the_others(self, memdb, fake_user):
+        """An empty search made a second list of the rows: what others changed did not come into it."""
+        mine, others = (Table('People', id='People', fields={'name': str}) for _ in range(2))
+        mine.rows.extend([['Alice'], ['Bob']])
+
+        search_handler = fake_user.handlers[(mine, 'search')]
+        search_handler(mine, 'Ali')
+        search_handler(mine, '')
+        set_cell(others, 1, 0, 'Bobby')
+
+        assert mine.rows is others.rows
+        assert [row[0] for row in mine.rows.__getstate__()['data']] == ['Alice', 'Bobby']
+
     def test_get_chunk_returns_a_delta_update_payload(self, memdb):
         t = Table('People', id='People', fields={'name': str})
         t.append(t, ''); set_cell(t, 0, 0, 'Alice')
