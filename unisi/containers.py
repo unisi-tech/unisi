@@ -51,7 +51,8 @@ class Block(Unit):
         
         if hasattr(self,'closable'):        
             def close(*_):
-                user = self._user if self._user else  Unishare.context_user()
+                # the view that acts: `_user`, the first one of the session (it has compiled the screen), may show another screen
+                user = Unishare.context_user() or self._user
                 blocks = user.screen.blocks
                 if isinstance(blocks, ChangedProxy):
                     blocks = blocks._obj

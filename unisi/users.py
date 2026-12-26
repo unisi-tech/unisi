@@ -463,7 +463,10 @@ class User(ModulesMixin, UserPersistMixin):
             for e in self.screen.toolbar:
                 if e.name == elname:
                     return e
-        elif blnames:       # a path of one name is no unit's: a command of a dialog, ["voice"]
+        elif not blnames:   # a block of the top level, by its cross; other paths of one name are no unit's: ["voice"], an answer to a dialog
+            if message.event == 'close':
+                return next((bl for bl in flatten(self.screen.blocks) if bl.name == elname), None)
+        else:
             root_block_name = blnames[-1]
             for bl in flatten(self.blocks):
                 if bl.name == root_block_name:

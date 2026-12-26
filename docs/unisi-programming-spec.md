@@ -140,7 +140,7 @@ Important options:
 - `scaler`
 - `icon`
 - `tooltip` — a hint, shown when the pointer rests on the name of the block (§11, "Tooltips")
-- `closable`
+- `closable` — `True`: a cross that takes the block off the screen, for a block of the top level (`screen.blocks`)
 - `linked` — `True` marks the block as what a selection in another block refers to (§11, "Cross-reference marks")
 - `select` — `True` or the name of a nested block: the block keeps one of the blocks in it open and collapses the
   others, as an accordion does (§6.1)

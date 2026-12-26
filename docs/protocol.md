@@ -217,7 +217,8 @@ message (3.1) with `"reload": true`.
 - `event` — the handler name to invoke: `"changed"` covers the vast
   majority of interactions (any value edit, click, selection); `Table`
   units also accept `"get"` (3.3), `"append"`, `"delete"`, and others a
-  given table was constructed with hooks for.
+  given table was constructed with hooks for. The cross of a `closable`
+  block sends `"close"`, and its `path` is the one name of the block: `["B1"]`.
 - `value` — whatever that event expects: the new field value for
   `"changed"`, a row index for `"get"`, etc.
 - `screen` (optional) — the `name` of the screen the client was displaying
