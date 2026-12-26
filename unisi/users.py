@@ -5,7 +5,8 @@ from .common import *
 from .voicecom import VoiceCom
 from .containers import Dialog
 from .multimon import notify_monitor, logging_lock, run_external_process
-from .dbunits import dbshare, dbupdates
+from .dbunits import rows_lock
+from .page import Ready
 from .persist import UserPersistMixin
 from .sessions import session_registry
 from .modules import ModulesMixin, screen_info_from_module
@@ -23,6 +24,7 @@ class User(ModulesMixin, UserPersistMixin):
     _screen_registry_ready = False
     toolbar = []
     count = 0
+    page = None         # the connection that shows the user (page.py)
     admin_ok = False    # the password of the admin panel is entered (see admin.py); it stays with the connection
 
     def __init__(self, session: str, share = None, screen: str | None = None):
@@ -140,34 +142,34 @@ class User(ModulesMixin, UserPersistMixin):
         return await run_external_process(long_running_task, *args, progress_callback = progress_callback, **kwargs)
 
     async def broadcast(self, message, persist=True):
-        screen = self.screen_module
-        prepared = self.prepare_result(message, persist=persist) if type(message) != str else message
-        same_screen_payload = prepared if type(prepared) == str else toJson(prepared)
-        sent = []       # each is given to its page now: until it goes nothing that is newer may go there
-        for user in self.reflections:
-            if user is self:
-                continue
-            if user.screen_module is screen:
-                if isinstance(message, Dialog):
-                    user.active_dialog = message    # it is open there too: a command in any of the pages answers it
-                if config.screens and getattr(prepared, 'type', None) == 'screen':     # with the menu of that view
-                    sent.append(user.send(Redesign if prepared.reload else True, persist=False))
-                else:
-                    sent.append(user.send(same_screen_payload))
-            elif isinstance(prepared, Message):
-                # Different screen, but a unit can be shared (embedded) by more
-                # than one screen -- re-resolve paths against THIS recipient's
-                # own screen instead of reusing self's. fill_paths4 silently
-                # drops any unit not actually present there, so a genuinely
-                # unrelated screen still ends up with nothing sent, exactly as
-                # before. The progress window is not a part of a screen: it is
-                # the session's, so it is shown (updated, closed) on any screen.
-                retargeted = Message(*(u['data'] for u in prepared.updates), user=user, type=prepared.type)
-                for attr in ('value', 'commands', 'name'):
-                    if hasattr(prepared, attr):
-                        setattr(retargeted, attr, getattr(prepared, attr))
-                if retargeted.updates or retargeted.type == 'progress':
-                    sent.append(user.send(toJson(retargeted)))
+        screen, sent = self.screen_module, []
+        with rows_lock:     # each page has it now, before anything that is newer
+            text = message if isinstance(message, str) else Ready(self.prepare_result(message, persist=persist))
+            prepared = getattr(text, 'message', None)
+            for user in self.reflections:
+                if user is self:
+                    continue
+                if user.screen_module is screen:
+                    if isinstance(message, Dialog):
+                        user.active_dialog = message    # it is open there too: a command in any of the pages answers it
+                    if config.screens and getattr(prepared, 'type', None) == 'screen':     # with the menu of that view
+                        sent.append(user.send(Redesign if prepared.reload else True, persist=False))
+                    else:
+                        sent.append(user.send(text))
+                elif isinstance(prepared, Message):
+                    # Different screen, but a unit can be shared (embedded) by more
+                    # than one screen -- re-resolve paths against THIS recipient's
+                    # own screen instead of reusing self's. fill_paths4 silently
+                    # drops any unit not actually present there, so a genuinely
+                    # unrelated screen still ends up with nothing sent, exactly as
+                    # before. The progress window is not a part of a screen: it is
+                    # the session's, so it is shown (updated, closed) on any screen.
+                    retargeted = Message(*(u['data'] for u in prepared.updates), user=user, type=prepared.type)
+                    for attr in ('value', 'commands', 'name'):
+                        if hasattr(prepared, attr):
+                            setattr(retargeted, attr, getattr(prepared, attr))
+                    if retargeted.updates or retargeted.type == 'progress':
+                        sent.append(user.send(Ready(retargeted)))
         await asyncio.gather(*sent)
 
     def session_changes(self) -> list:
@@ -741,6 +743,8 @@ class User(ModulesMixin, UserPersistMixin):
             self.last_message = ReceivedMessage({**vars(message), 'value': '***'})
         if elem.type != 'command' and event not in ('complete', 'get'):
             self.touched_units.add(elem)
+        if self.page:
+            self.page.asked(elem, message)
         handler = self.handlers.get((elem, event), None)
         if handler:
             return await self.eval_handler(handler, elem, message.value)
@@ -786,7 +790,7 @@ class User(ModulesMixin, UserPersistMixin):
                 func(level = logging.WARNING)
 
     def init_user():
-        """make initial user for autotest and evaluating dbsharing"""
+        """make initial user for autotest"""
         user = User.type(testdir)
         already_prepared = {id(m) for m in user.screens}
         for info in user.screen_registry:
@@ -794,33 +798,4 @@ class User(ModulesMixin, UserPersistMixin):
             if module and id(module) not in already_prepared and hasattr(module, 'prepare'):
                 module.prepare()
                 already_prepared.add(id(module))
-        #register shared db map once
-        user.calc_dbsharing()
         return user
-
-    def calc_dbsharing(self):
-        """calc connections db and units"""
-        dbshare.clear()
-        for module in self.screens:
-            screen = module.screen
-            for block in flatten(screen.blocks):
-                for elem in flatten(block.value):
-                    if hasattr(elem, 'id'):
-                        dbshare[elem.id][screen.name].append({'element': elem.name, 'block': block.name})
-
-    async def sync_dbupdates(self):
-        sync_calls = []
-        for id, updates in dbupdates.items():
-            for update in updates:
-                if update:
-                    screen2el_bl = dbshare[id]
-                    exclude = update.get('exclude', False)
-                    for user in Unishare.sessions.values():
-                        if not exclude or user is not self:
-                            scr_name = user.screen.name
-                            if scr_name in screen2el_bl:
-                                for elem_block in screen2el_bl[scr_name]:
-                                    update4user = {**update, **elem_block}
-                                    sync_calls.append(user.send(update4user))
-        dbupdates.clear()
-        await asyncio.gather(*sync_calls)

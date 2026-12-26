@@ -341,6 +341,33 @@ users.rows = result
 > view: `dbtable.init_list()` reads `dbtable.list` from the DB again, and it is the
 > rows of the table, as of the tables with this `id` in the other sessions.
 
+### 3.8 What the others see
+
+What is changed through the rows of a table is at once on each page that shows
+them, in all sessions, whoever changes them: a handler (also while it is still
+at work), a task in the background, a thread. Nothing has to be called for it.
+
+```python
+def night_job():                    # in a thread
+    for i, row in enumerate(users.rows):
+        users.rows[i][2] = row[2] + 1
+    users.rows.append(['Zed', 'zed@example.com', 1])
+    del users.rows[0]
+```
+
+- The page that has asked for a change shows it already and is not told of it.
+  If a `delete` handler does not delete a row (it may ask first), the page shows
+  it again.
+- A search or a link filter gives rows of its own: a change made there is made
+  in the table and the others see it, but what the others do does not come there
+  until the next search or selection.
+- A change made through `Dbtable` (`dbtable.update`, `append_row`,
+  `delete_row` ...) is in `dbtable.list` when it is read next, but the pages are
+  not told of it: return the table from the handler or change `table.rows`.
+- What the database refuses is an error and changes nothing: `ValueError` for a
+  row that is not deleted, since rows of another table refer to it, or for a
+  value that a constraint does not let in; `append` gives `None`.
+
 ---
 
 ## 4. Many-to-One (Foreign Key)

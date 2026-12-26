@@ -1,7 +1,7 @@
 # Copyright © 2024 UNISI Tech. All rights reserved.
 from .units import Unit, ChangedProxy
 from .common import *
-from .dbunits import Dblist, dbupdates
+from .dbunits import Dblist
 from .llmrag import get_property
 import asyncio, dataclasses
 from collections import OrderedDict
@@ -193,8 +193,7 @@ def accept_cell_value(table, dval: dict):
     value = dval['value']
     if hasattr(table,'id'):
         # as it was typed: a number is made of it in a column of numbers, '007' in a column of texts stays '007'
-        if update := table.rows.update_cell(**dval):
-            update['exclude'] = True       
+        table.rows.update_cell(**dval)
         dval['value'] = table.rows[dval['delta']][dval['cell']]
         return
     if not isinstance(value, bool):
@@ -204,6 +203,10 @@ def accept_cell_value(table, dval: dict):
             pass            
     set_cell(table.rows[dval['delta']], dval['cell'], value)
             
+def set_link(rows, index, master_id):
+    """Many-to-one: the row belongs to the row of the other table with this ID, None -- to no one."""
+    rows.update_cell(index, rows.dbtable.node_columns.index(rows.dbtable.LINK_ID), master_id)
+
 def delete_table_row(table, value):    
     if value is not None and value != []:
         if hasattr(table, 'link') and table.filter:
@@ -213,7 +216,7 @@ def delete_table_row(table, value):
             if rel_name is None:
                 # many-to-one: clear link_id on the row
                 for index in value:
-                    table.rows.dbtable.clear_fk(table.rows[index][-1])
+                    set_link(table.rows, index, None)
                 table.__link_table_selection_changed__(link_table, link_table.value)
             else:
                 # many-to-many: delete junction rows
@@ -233,23 +236,20 @@ def delete_table_row(table, value):
 def append_table_row(table, search_str = ''):
     ''' append has to return new row, value is the search string value in the table'''    
     if getattr(table,'id', None):          
-        new_row = [None] * len(table.headers)           
-        new_row = table.rows.append(new_row)        
-        if hasattr(table, 'link') and table.filter:
-            link_table, _, rel_name = table.rows.link
-            for linked_idx in link_table.selected_list:
-                master_id = link_table.rows[linked_idx][-1]
-                if rel_name is None:
-                    # many-to-one: stamp link_id on the new row
-                    table.rows.dbtable.set_fk(new_row[-1], master_id)
-                    new_row[table.rows.dbtable.node_columns.index(table.rows.dbtable.LINK_ID)] = master_id
-                else:
-                    # many-to-many: insert junction row
-                    relation = table.rows.dbtable.add_link(
-                        new_row[-1], link_table.id, master_id, link_index_name=rel_name)
-                    if relation:        # its fields and ID, without src_id and tgt_id: as in calc_linked_rows
-                        new_row.extend(relation[2:])
-                break      
+        dbtable, new_row = table.rows.dbtable, {}
+        link_table, _, rel_name = table.rows.link if hasattr(table, 'link') and table.filter else (None, None, None)
+        master = link_table.selected_list[:1] if link_table else []
+        if master:
+            master_id = link_table.rows[master[0]][-1]
+            if rel_name is None:
+                # many-to-one: link_id is in the new row
+                new_row[dbtable.LINK_ID] = master_id
+        new_row = table.rows.append(new_row)
+        if master and new_row and rel_name is not None:
+            # many-to-many: insert junction row
+            relation = dbtable.add_link(new_row[-1], link_table.id, master_id, link_index_name=rel_name)
+            if relation:        # its fields and ID, without src_id and tgt_id: as in calc_linked_rows
+                new_row.extend(relation[2:])
     else:           
         new_row = _blank_row_like(table.rows, len(table.headers))
         table.rows.append(new_row)
@@ -371,9 +371,9 @@ class Table(Unit):
                                     actual = set(new_value if isinstance(new_value, list) else [] if new_value is None else [new_value])
                                     old = set(self.value if isinstance(self.value, list) else ([] if self.value is None else [self.value]))
                                     for idx in actual - old:
-                                        self.rows.dbtable.set_fk(self.rows[idx][-1], master_id)
+                                        set_link(self.rows, idx, master_id)
                                     for idx in old - actual:
-                                        self.rows.dbtable.clear_fk(self.rows[idx][-1])
+                                        set_link(self.rows, idx, None)
                                 else:
                                     actual = set(new_value if isinstance(new_value, list) else [] if new_value is None else [new_value])
                                     old = set(self.value if isinstance(self.value, list) else ([] if self.value is None else [self.value]))                        

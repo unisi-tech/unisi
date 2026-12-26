@@ -707,6 +707,9 @@ Table("Zoo Table", panda=df)
 Persistent DB mode (requires `config.db_path` or `UNISI_DB_PATH` env var):
 - provide `id` and `fields` or compatible DB schema
 - supports `ids`, `filter`, `search`, linking
+- what is changed through its `rows`, by anyone and anywhere (a handler,
+  a background task, a thread), is at once on every page that shows them —
+  `docs/persistent_tables.md` §3.8
 - safe to declare at plain module level (e.g. a `data_model.py` imported
   by both a screen and plain backend code such as an HTTP handler), not
   only inside a screen's own compilation — construction does not depend

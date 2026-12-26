@@ -182,9 +182,7 @@ async def test_what_is_not_saved_does_not_fail_the_request(page, caplog):
 
 
 async def test_what_the_others_do_not_get_does_not_fail_the_request(page, caplog, monkeypatch):
-    # the changes of a persistent table go to the pages of all the sessions
-    monkeypatch.setattr(server_mod, "dbupdates", {"id": [{"update": "row"}]})
-    monkeypatch.setattr(page.user, "sync_dbupdates", boom, raising=False)
+    monkeypatch.setattr(page.user, "reflect", lambda *_, **__: boom())
     assert await page.is_alive() and await page.is_alive()
     assert "ValueError: boom" in caplog.text
 

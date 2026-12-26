@@ -32,7 +32,18 @@ import random
 
 import pytest
 
-from unisi.dbunits import Dblist, at_iter, dbupdates
+from unisi.dbunits import Dblist, at_iter
+
+
+class Viewer:
+    """Who shows a list, as a table on a page does (page.Shown): what it is told, (update, index, key, cell)."""
+    def __init__(self, rows):
+        self.told, self.changes, self.lost = [], [], False
+        rows.viewers.add(self)
+
+    def tell(self, change, key, cell):
+        self.told.append((change["update"], change["index"], key, cell))
+        self.changes.append(change)
 
 
 # ────────────────────────────────────────────────────────────────────────── #
@@ -462,9 +473,27 @@ class TestSelection:
 
     def test_regression_the_others_get_the_place_in_the_whole_table(self, names):
         found = self.table.search_rows("n2")            # n2, n20 ... n24
-        dbupdates[self.table.id].clear()
+        whole, here = Viewer(self.table.list), Viewer(found)
         del found[1]
-        assert [(u["update"], u["index"]) for u in dbupdates[self.table.id]] == [("delete", 20)]
+        assert whole.told == [("delete", 20, 21, None)] and here.told == [("delete", 1, 21, None)]
+
+    def test_regression_the_others_are_told_of_a_cell_and_of_a_new_row(self, names):
+        """Nobody was."""
+        found = self.table.search_rows("n2")
+        whole, here = Viewer(self.table.list), Viewer(found)
+        found.update_cell(-1, 0, "edited")
+        row = found.append(["new"])
+        found.extend([["n26"], ["n27"]])
+        assert whole.told == [("update", 24, 25, 0), ("add", 25, 26, None), ("updates", 20, None, None)]
+        assert here.told == [("update", 5, 25, 0), ("add", 6, 26, None), ("updates", 0, None, None)]
+        assert row == ["new", 26] and names(found) == ["n2", "n20", "n21", "n22", "n23", "edited", "new", "n26", "n27"]
+        assert names(self.table.list)[-4:] == names(self.table.read_rows(after=24)) == ["edited", "new", "n26", "n27"]
+
+    def test_clear(self, names):
+        found = self.table.search_rows("n2")
+        whole = Viewer(self.table.list)
+        found.clear()
+        assert len(found) == len(self.table.list) == 0 and whole.told == [("updates", 0, None, None)]
 
     def test_remove_and_pop(self, names):
         found = self.table.search_rows("n2")
@@ -508,11 +537,11 @@ class TestAppendExtend:
         assert len(table.list) == 2
         assert [r[0] for r in table.list] == ["Alice", "Bob"]
 
-    def test_append_emits_a_dbupdates_entry(self, db, table):
-        dbupdates[table.id].clear()
-        table.list.append(["Alice", 30])
-        assert len(dbupdates[table.id]) == 1
-        assert dbupdates[table.id][0]["update"] == "add"
+    def test_the_row_that_is_given_is_a_copy(self, db, table):
+        """What was put in it was shown as if it were in the DB."""
+        row = table.list.append(["Alice", 30])
+        row[0] = "Bob"
+        assert table.list[0][0] == "Alice"
 
     def test_append_failure_returns_none_and_does_not_grow_list(self, db, table):
         result = table.list.append({"no_such_column": "x"})
@@ -826,6 +855,99 @@ class TestUpdateCell:
         orders.list.append(["Widget"])
         with pytest.raises(IndexError):
             orders.list.update_cell(0, 1, "x")  # cell 1 == len(table_fields) == the ID
+
+
+# ────────────────────────────────────────────────────────────────────────── #
+#  Those who show the rows are told of the changes                            #
+# ────────────────────────────────────────────────────────────────────────── #
+
+class TestTell:
+    @pytest.fixture
+    def rows(self, db):
+        rows = db.create_table("T", {"name": "TEXT", "n": "INTEGER"}, limit=10).list
+        rows.extend([[f"n{i}", i] for i in range(25)])
+        return rows
+
+    def test_each_change(self, rows):
+        viewer = Viewer(rows)
+        del rows[3]
+        rows.update_cell(-1, 1, "7")
+        rows[0] = ["zero", 0, 1]
+        rows[1][0] = "one"
+        rows.append(["new", 1])
+        rows.extend([[f"more{i}", i] for i in range(12)])
+        rows.clear()
+        assert viewer.told == [("delete", 3, 4, None), ("update", 23, 25, 1), ("update", 0, 1, None), ("update", 1, 2, 0),
+                               ("add", 24, 26, None), ("updates", 20, None, None), ("updates", 0, None, None)]
+        assert viewer.changes[1] == {"type": "action", "update": "update", "index": 23, "data": ["n24", 7, 25]}
+        assert viewer.changes[-2]["length"] == 37 and [row[0] for row in viewer.changes[-2]["data"]] == \
+            ["n21", "n22", "n23", "n24", "new", "more0", "more1", "more2", "more3", "more4"]
+        assert viewer.changes[-1] == {"type": "action", "update": "updates", "index": 0, "data": [], "length": 0}
+
+    def test_what_is_told_does_not_change_after_that(self, rows):
+        viewer = Viewer(rows)
+        rows.append(["new", 1])
+        rows.extend([["more", 1]])
+        rows[25][0] = "changed"
+        del rows[25]
+        assert viewer.changes[0]["data"][0] == "new" and len(viewer.changes[1]["data"]) == 7
+
+    def test_nothing_is_told_of_what_is_not_done(self, rows, db):
+        viewer = Viewer(rows)
+        rows.append({"no_such_column": 1})
+        rows.extend([])
+        rows.extend([{"no_such_column": 1}])
+        for wrong in (lambda: rows.update_cell(99, 0, "x"), lambda: rows.__delitem__(99), lambda: rows.update_cell(0, 2, 99)):
+            with pytest.raises(IndexError):
+                wrong()
+        assert viewer.told == [] and len(rows) == 25
+
+    @pytest.mark.parametrize("change", [lambda rows: rows.__delitem__(1), lambda rows: rows.pop(1), lambda rows: rows.clear()])
+    def test_regression_a_row_that_the_database_does_not_delete_stays(self, rows, db, change):
+        """Rows of another table refer to it: it went from the list, and was there again after a restart."""
+        goods = db.create_table("Goods", {"name": "TEXT"})
+        goods.setup_fk("T")
+        goods.list.append(["apple", 2])
+        viewer = Viewer(rows)
+        with pytest.raises(ValueError, match="has not deleted"):
+            change(rows)
+        assert [row[-1] for row in rows] == list(range(1, 26)) and viewer.told == []
+
+    def test_regression_what_the_database_does_not_take_is_an_error(self, rows, db):
+        db.execute("CREATE UNIQUE INDEX one ON T (name)")
+        for write in (lambda: rows.update_cell(3, 0, "n5"), lambda: rows.__setitem__(3, ["n5", 3, 4])):
+            with pytest.raises(ValueError, match="has not taken"):
+                write()
+        assert rows[3] == ["n3", 3, 4]
+
+    def test_a_change_leaves_the_portions_that_have_been_read(self, rows, monkeypatch):
+        """Each cell that was edited had all of them read again."""
+        list(rows)
+        reads = []
+        monkeypatch.setattr(rows.dbtable, "read_rows", lambda *a, **k: reads.append(1) or [])
+        rows.update_cell(12, 0, "x")
+        rows[22][1] = 5
+        rows[3] = ["y", 3, 4]
+        assert (rows[12][0], rows[22][1], rows[3][0]) == ("x", 5, "y") and len(list(rows)) == 25 and reads == []
+
+    def test_a_change_past_the_list_makes_the_numbers_of_others_worthless(self, rows):
+        viewer = Viewer(rows)
+        rows.dbtable.delete_row(2)
+        assert rows[1][0] == "n2" and viewer.lost and viewer.told == []
+
+    def test_reading_the_same_from_the_database_again_is_no_change(self, rows, db):
+        viewer = Viewer(rows)
+        rows.dbtable.init_list()
+        assert not viewer.lost
+        db.execute("DELETE FROM T WHERE ID = 20")
+        rows.dbtable.init_list()
+        assert viewer.lost and len(rows) == 24
+
+    def test_regression_the_rows_read_before_a_link_have_its_cell(self, rows, db):
+        """The ID stood in its place, in the first portion."""
+        db.create_table("Masters", {"name": "TEXT"})
+        rows.dbtable.setup_fk("Masters")
+        assert rows[0] == ["n0", 0, None, 1] and rows[20] == ["n20", 20, None, 21]
 
 
 # ────────────────────────────────────────────────────────────────────────── #

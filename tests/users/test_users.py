@@ -9,8 +9,8 @@ get_objects/get_contexts/persist_location (test_object_search.py), or
 VoiceCom's own internals (test_voicecom.py). This file covers construction,
 process()/process_element()/eval_handler() dispatch details, screen
 navigation, broadcast/reflect fan-out, progress, delete, activate_session,
-update_menu, calc_dbsharing/sync_dbupdates, compile_screen's testing-mode
-behaviour, run_process, sync_send, and init_user.
+update_menu, compile_screen's testing-mode behaviour, run_process, sync_send,
+and init_user.
 
 Uses real User instances against fixtures_app/ (see conftest.py) rather
 than mocking users.py's own dependencies -- same rationale as
@@ -1293,67 +1293,6 @@ class TestCompileScreen:
 
 
 # =============================================================================
-# calc_dbsharing / sync_dbupdates
-# =============================================================================
-
-class TestCalcDbsharing:
-    def test_maps_element_id_to_screen_and_location(self, make_user):
-        from unisi.dbunits import dbshare
-        dbshare.clear()
-        user = make_user("home")
-
-        user.calc_dbsharing()
-
-        assert dbshare[4242]["Home"] == [{"element": "Shared", "block": "Root"}]
-
-    def test_elements_without_id_are_ignored(self, make_user):
-        from unisi.dbunits import dbshare
-        dbshare.clear()
-        user = make_user("home")
-
-        user.calc_dbsharing()
-
-        assert 4242 in dbshare  # shared_edit has one
-        # plain_edit/save_button (no id=) never show up as keys anywhere
-        for screens in dbshare.values():
-            for entries in screens.values():
-                assert all(e["element"] != "Plain" for e in entries)
-
-
-class TestSyncDbupdates:
-    @pytest.mark.asyncio
-    async def test_broadcasts_update_to_all_sharing_users_by_default(self, make_user, wire_send):
-        from unisi.dbunits import dbshare, dbupdates
-        dbshare.clear()
-        dbupdates.clear()
-        user = make_user("home")
-        user.calc_dbsharing()
-        send = wire_send(user)
-        Unishare.sessions[user.session] = user
-
-        dbupdates[4242].append({"value": "new", "exclude": False})
-        await user.sync_dbupdates()
-
-        assert send.sent == [{"value": "new", "exclude": False, "element": "Shared", "block": "Root"}]
-        assert dict(dbupdates) == {}
-
-    @pytest.mark.asyncio
-    async def test_exclude_true_skips_the_originating_user(self, make_user, wire_send):
-        from unisi.dbunits import dbshare, dbupdates
-        dbshare.clear()
-        dbupdates.clear()
-        user = make_user("home")
-        user.calc_dbsharing()
-        send = wire_send(user)
-        Unishare.sessions[user.session] = user
-
-        dbupdates[4242].append({"value": "new", "exclude": True})
-        await user.sync_dbupdates()
-
-        assert send.sent == []
-
-
-# =============================================================================
 # User.init_user()
 # =============================================================================
 
@@ -1387,18 +1326,3 @@ class TestInitUser:
         assert names == {"A", "B"}
         b_module = user.ensure_screen("B")
         assert b_module.prepared == [1]
-
-    def test_computes_dbsharing_across_all_screens(self, real_screens_dir):
-        from unisi.dbunits import dbshare
-        (real_screens_dir / "a.py").write_text(
-            "from unisi import Block, Edit\n"
-            "name = 'A'\n"
-            "blocks = [Block('main', Edit('Shared', 'x', id=7))]\n"
-        )
-        dbshare.clear()
-        from unisi.users import User
-
-        User.init_user()
-
-        assert 7 in dbshare
-        assert dbshare[7]["A"] == [{"element": "Shared", "block": "main"}]

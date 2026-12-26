@@ -68,7 +68,9 @@ inside itself is `null` there.
 
 Every server→client message is a JSON object with a `"type"` field. The
 types actually produced by the current server: `screen`, `update`, `get`,
-`error`, `warning`, `info`. (`warning`/`info` share `error`'s exact shape
+`error`, `warning`, `info`, `action` (3.6), `progress`, `dialog`, and the
+answers to `append` and `complete`, which are of the type of the event, with
+the same shape as `get` has. (`warning`/`info` share `error`'s exact shape
 below, just with `"type"` swapped — confirmed from `unisi/common.py`, not
 separately fired over the wire for this document.)
 
@@ -219,6 +221,49 @@ their own answer: a client that waits for one stops waiting.
 Handled through the normal client→server envelope (4.1), not a distinct
 message type — see 4.3. The server's reply, on success, is a full `screen`
 message (3.1) with `"reload": true`.
+
+### 3.6 `action` — what has changed in the rows of a DB-backed table
+
+Whoever changes the rows of a table with an `id` — another page, a handler, a
+task in the background, a thread — each page that shows them, in any session, is
+told of it at once, change by change, in the order they were made. These
+messages answer nothing: they carry `"push": true` (2).
+
+```json
+{"push": true, "type": "action", "update": "delete", "index": 5,
+ "path": ["Items", "B1"], "element": "Items", "block": "B1"}
+{"push": true, "type": "action", "update": "update", "index": 5, "data": ["item5", 7, 6], "path": ["Items", "B1"], ...}
+{"push": true, "type": "action", "update": "add", "index": 25, "data": ["new", 1, 26], ...}
+{"push": true, "type": "action", "update": "updates", "index": 20, "data": [["item20", 20, 21], ...], "length": 37, ...}
+```
+
+| `update` | The rows of the table at `path` |
+|---|---|
+| `delete` | the row `index` is not there any more |
+| `update` | the row `index` is `data` now |
+| `add` | a new row, `data`, at the end: its number is `index` |
+| `updates` | from `index` on they are `data`, and there are `length` of them in all: what lies beyond `data` is read with `get` (3.3) |
+
+- `path` is as in 3.2; `element` and `block` are its two ends.
+- **A page is not told of what it has done itself**, it shows that before it
+  asks for it: the rows it has taken away with `delete`, the cell it has edited
+  with `modify`. The row it has asked for with `append` is in the answer. What a
+  handler does beyond that comes to it as to the others.
+- **`index` counts the rows as this page has them** after all the messages
+  before this one and without the rows of its own `delete`, answered or not. So
+  a client applies the changes one after another, as they come.
+- While an `append` of the page is not answered, what is told from the first new
+  row on comes after the answer: the row in the answer always goes to the end
+  of what the page has.
+- The table comes whole instead, as a pushed `update` (3.2) or in the `updates`
+  of the answer: when more than 100 changes wait to go to the page (it is slow,
+  or a handler has gone through the whole table); when it shows a selection of
+  the rows (a search, the rows linked to a selected one: they have numbers of
+  their own) and not the page itself has changed it; when rows were changed past
+  the list (`Dbtable`, not `table.rows`) and numbers mean nothing; and when a row
+  the page has taken away is not deleted by the handler: it has to be shown again.
+- Changes that others make do not come to a page that shows a selection: it is
+  as it was when it was made.
 
 ## 4. Client → Server Messages
 
@@ -381,6 +426,7 @@ beyond those.
 | `{"path":["voice"],"event":"word","value":"..."}` | `update` (Mate units refreshed) |
 | `{"path":["close"]}` | socket closes, code 1000 (bare `"close"` string also still works, compatibility-only) |
 | any handler returns `True` or `Redesign` | full `screen`, `reload: true` |
+| nothing: another user has changed a row of a DB-backed table on your screen | `action` with `push`: the row and its number (3.6) |
 
 ## 7. Building a Custom Client
 

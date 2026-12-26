@@ -14,7 +14,7 @@ save_button = Button("Save", on_save)
 # --- no explicit handler: process_element's default "just assign .value" path ---
 plain_edit = Edit("Plain", "default")
 
-# --- carries an id -- for calc_dbsharing()/sync_dbupdates() ---
+# --- carries an id ---
 shared_edit = Edit("Shared", "shared-default", id=4242)
 
 # --- a non-'changed' event handled via a matching attribute on the unit itself ---

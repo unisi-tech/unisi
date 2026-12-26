@@ -7,7 +7,6 @@ from .autotest import recorder, run_tests
 from .common import  *
 from .utils import app_path, fix_app_root
 from .llmrag import setup_llmrag
-from .dbunits import dbupdates
 from .db import db 
 from .admin import AdminUser, ADMIN_PAGE, admin_enabled, is_admin_message, open_for
 from .sessions import client_id, open_session, session_registry
@@ -337,11 +336,11 @@ async def websocket_handler(request):
             nonlocal user
             old, user = user, new_user
             page.user = user
-            user.send, user.ws, user.switch, user.admin_ok = page.send, ws, switch, old.admin_ok
+            user.page, user.send, user.ws, user.switch, user.admin_ok = page, page.send, ws, switch, old.admin_ok
 
             async def detached(res, persist=True):
                 """what the previous user still does (a long task) must not reach the page that shows another one"""
-            old.send = detached
+            old.page, old.send = None, detached
             await old.delete()
             await page.send(True)
             await send_open()
@@ -354,7 +353,7 @@ async def websocket_handler(request):
             if user.active_dialog:
                 await page.send(user.active_dialog, persist=False)
 
-        user.send = page.send
+        user.page, user.send = page, page.send
         user.ws = ws    # the admin panel disconnects the users of a deleted session
         user.switch = switch
 
@@ -435,8 +434,6 @@ async def websocket_handler(request):
                                 # already drained by send(result), so a real persist pass here
                                 # would just be recomputing keyed-persist keys against nothing.
                                 await user.reflect(message, result, persist=False, units=units)
-                            if dbupdates:
-                                await user.sync_dbupdates()
                         except Exception:       # what the others get: the page has its answer, it does not lose its session
                             user.log(traceback.format_exc())
                 elif msg.type == WSMsgType.ERROR:
@@ -446,6 +443,7 @@ async def websocket_handler(request):
         except Exception as e:
             user.log(traceback.format_exc())
         finally:
+            page.close()
             await user.delete()
     return ws     
 

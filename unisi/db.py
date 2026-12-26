@@ -63,7 +63,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
 
-from .dbunits import Dblist
+from .dbunits import Dblist, locked
 
 
 # ── type system ───────────────────────────────────────────────────────────────
@@ -1024,6 +1024,7 @@ class Dbtable:
 
     # ── list initialisation ──────────────────────────────────────────────── #
 
+    @locked
     def init_list(self):
         """Read self.list from the DB again. The list stays the same one: it is the rows of the tables of all the
         sessions, and with a second list the changes made through one of them would not come into the other."""
@@ -1031,10 +1032,8 @@ class Dbtable:
         length = len(rows)
         if length == self.limit:
             cnt = self.db.qlist(f"SELECT COUNT(*) FROM [{self.id}]")
-            self.length = cnt[0][0] if cnt else 0
-        else:
-            self.length = length
-        self.list.reset(rows)
+            length = cnt[0][0] if cnt else 0
+        self.list.reset(rows, length)
 
     # ── read ─────────────────────────────────────────────────────────────── #
 
@@ -1460,10 +1459,7 @@ class Dbtable:
 
     def set_fk(self, row_id: int, link_id: int | None) -> bool:
         """Many-to-one: set link_id for a single row."""
-        return self.db.execute(
-            f"UPDATE [{self.id}] SET [{self.LINK_ID}] = ? WHERE ID = ?",
-            (_adapt_value(link_id), row_id),
-        ) is not None
+        return self.db.update_row(self.id, row_id, {self.LINK_ID: link_id})
 
     def clear_fk(self, row_id: int) -> bool:
         """Many-to-one: clear link_id (set NULL) for a single row."""
@@ -1575,6 +1571,7 @@ class Dbtable:
             self.table_fields[self.LINK_ID] = "INTEGER"
             self.node_columns.append(self.LINK_ID)
             self._all_columns = self.node_columns + ["ID"]
+            self._bump_version()        # the rows that were read have no such cell
 
     def setup_junction(
         self,
