@@ -453,6 +453,10 @@ Every unit below, and every `Block`, also accepts a `tooltip` kwarg — a hint f
   Under its buttons the player shows the file name of the fragment being played (the last part of `url`, without the query).
   The next fragment is loaded beforehand and started hidden just before the cut, by the time its picture takes to move after
   `play()` (measured at each cut), so the picture does not stand still between fragments.
+  New `fragments` do not interrupt what is watched if the fragment on the screen is among them (the same `url`, `start` and `end`) and
+  `value` asks for nothing new: only the next one is loaded anew, if it is another. `position` is on the timeline of the new fragments.
+  Otherwise the player begins anew at `value`. Any update of the player comes with the place that the server knows, that of a moment
+  ago: a place that the player has reported in the last 3 s does not move a film that goes on.
   While the mouse is over the timeline, a box above it tells what is under the pointer — the place a click goes to: the time
   in the stream, the number of the fragment, the seconds into it and its length, its file name.
   `keys = {key: button name}` (optional, e.g. `{'Enter': 'Add remark', '-': '_Ignore'}`; key —
