@@ -207,6 +207,25 @@ async def test_the_rows_that_are_found(run):
     assert chosen(app) == []
 
 
+async def test_a_row_that_the_page_has_not_read(run):
+    """It is selected, and the page knows only its number: a number is a number then."""
+    app, a = await late(run, MANY)
+    await a.say([20, 10], rows=[None, 11])
+    await a.say([99, 10, -1], rows=[None, 11, None])
+    assert heard(app) == [("changed", [20, 9]), ("changed", [9])]
+    await a.say("n24", "search")
+    await a.say([5], rows=[None])                   # there is one row, and it is not that one
+    assert heard(app)[-1] == ("changed", [])
+
+
+@pytest.mark.parametrize("event", ["changed", "delete"])
+async def test_a_row_is_named_once(run, event):
+    """The number of a row that the page has not read may be that of another one of these by now."""
+    app, a = await late(run)
+    await a.say([10, 9, 3], event, rows=[11, None, 4])
+    assert heard(app) == [(event, [9, 3])] and ("n11" in app.names()) and len(app.names()) == (22 if event == "delete" else 24)
+
+
 @pytest.mark.parametrize("rows", [[], [1, 2], 11, "k", {"a": 1}])
 async def test_a_wrong_list_of_rows_is_an_error(run, rows):
     app, a = await late(run)

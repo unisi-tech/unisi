@@ -302,11 +302,13 @@ messages answer nothing: they carry `"push": true` (2).
   {"path": ["Items", "B1"], "event": "complete", "value": ["x", [10, 0]], "rows": [11], "screen": "Main"}
   ```
 
-  Rows that are not there any more drop out. If none is left, the handlers of
-  `delete`, `modify` and `update` are not called, that of `changed` gets `null`
-  or `[]` (nothing is selected), and `complete` is answered with an empty list.
-  `message` in the answer is as it was sent. Without `rows` a number is just a
-  number, whatever row has it, so every client SHOULD send it.
+  A `null` in `rows` is a row that the page has not read yet, it is selected and
+  not shown: its number is taken as it is. Rows that are not there any more drop
+  out, and a row is there once. If none is left, the handlers of `delete`, `modify` and `update` are not
+  called, that of `changed` gets `null` or `[]` (nothing is selected), and
+  `complete` is answered with an empty list. `message` in the answer is as it was
+  sent. Without `rows` a number is just a number, whatever row has it, so every
+  client SHOULD send it.
 - `screen` (optional) — the `name` of the screen the client was displaying
   when it produced the event. A `path` names its target only by element and
   block names, so it means something only on that screen. The client keeps

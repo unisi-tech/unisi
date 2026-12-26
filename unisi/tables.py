@@ -259,7 +259,8 @@ def present_value(table, message):
     if not isinstance(keys, list) or len(keys) != len(numbers):
         raise ValueError(f"`rows` has to be a list of the last cells of the rows {numbers}")
     places = [table.rows.place(last=key, near=number) for key, number in zip(keys, numbers)]
-    places = [place for place in places if place is not None]
+    # (each once: a row that the page knows only by its number may be one of the others by now)
+    places = list(dict.fromkeys(place for place in places if place is not None))
     place = places[0] if places else None
     if event == 'modify':       # (`id` is the number of the row too)
         value = {**value, **{name: place for name in ('delta', 'id') if value.get(name) == value['delta']}}

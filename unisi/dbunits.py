@@ -286,6 +286,8 @@ class Dblist:
 
         if near is not None and 0 <= near < len(self) and same(self.row(near)):
             return near
+        if row_id is None and last is None:     # which row had the number nobody knows
+            return None
         if self.cache is None:
             index = self.dbtable.index_of_id(last if row_id is None else row_id)
             return index if index < len(self) and same(self.row(index)) else None
