@@ -5,7 +5,7 @@ from pathlib import Path
 from .reloader import active_reloader  # noqa: F401 — imported for side-effect (starts reloader)
 from .autotest import recorder, run_tests
 from .common import  *
-from .utils import app_path, fix_app_root
+from .utils import app_path, fix_app_root, new_file
 from .llmrag import setup_llmrag
 from .db import db 
 from .admin import AdminUser, ADMIN_PAGE, admin_enabled, is_admin_message, open_for
@@ -185,24 +185,25 @@ async def post_handler(request):
         # itself, or its parent), and open(that, 'wb') below would raise
         # an unhandled IsADirectoryError (a 500) instead of a clean 400.
         raise web.HTTPBadRequest(text='Invalid filename')
-    filename = upload_path(safe_name)
+    folder = config.upload_dir
     if config.screens:      # a stranger uploads into the folder of his live session, not into the one of all
         user = Unishare.sessions.get(request.query.get('session'))
         if not user:
             raise web.HTTPForbidden(text='Upload to a live session: ?session=<id>')
-        filename = os.path.join(user.uploads, safe_name)
+        folder = user.uploads
     size, limit = 0, config.upload_limit * 2 ** 20 if config.screens else float('inf')
-    with open(filename, 'wb') as f:
-        while size <= limit:
-            chunk = await field.read_chunk()  
-            if not chunk:
-                break
-            f.write(chunk)
-            size += len(chunk)
-    if size > limit:
-        os.remove(filename)
-        raise web.HTTPRequestEntityTooLarge(max_size=limit, actual_size=size)
-    return web.Response(text=filename)
+    with new_file(folder, safe_name) as f:      # not over another one: every picture of a phone is image.jpg
+        try:
+            while chunk := await field.read_chunk():
+                size += len(chunk)
+                if size > limit:
+                    raise web.HTTPRequestEntityTooLarge(max_size=limit, actual_size=size)
+                f.write(chunk)
+        except BaseException:   # it is too large, or the page has gone
+            f.close()
+            os.remove(f.name)
+            raise
+    return web.Response(text=f.name)
 
 # The framework's bundled default web client always stays reachable under
 # this path, however config.web_client is set -- see static_serve() below.

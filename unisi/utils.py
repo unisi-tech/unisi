@@ -139,6 +139,20 @@ def url2filename(url):
 def upload_path(fpath):
     return f'{config.upload_dir}{divpath}{fpath}'
     
+def new_file(folder, name):
+    """A file that was not there, opened for writing: *name* in the folder, or `name_2` and so on, if that is taken."""
+    stem, suffix = os.path.splitext(name)
+    if stem.endswith('.tar'):
+        stem, suffix = stem[:-4], '.tar' + suffix
+    number = 1
+    while True:
+        end = f'_{number}{suffix}' if number > 1 else suffix
+        stem = stem.encode()[:max(1, 255 - len(end.encode()))].decode(errors='ignore')     # a name is 255 bytes at most
+        try:
+            return open(f'{folder}{divpath}{stem}{end}', 'xb')
+        except FileExistsError:
+            number += 1
+
 def cache_url(url):
     """cache url file in upload_dir and returns the local file name"""
     fname = url2filename(url)   

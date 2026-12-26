@@ -275,7 +275,7 @@ Special button provides file loading from user device or computer to a UNISI sys
 ```
 UploadButton('Load', handler_when_loading_finish, icon = 'photo_library')
 ```
-handler_when_loading_finish(button_, the_loaded_file_filename) where the_loaded_file_filename is a file name in upload server folder. This folder name is defined in config.py .
+handler_when_loading_finish(button_, the_loaded_file_filename) where the_loaded_file_filename is a file name in upload server folder. This folder name is defined in config.py . A file is never written over another one: when there is `photo.jpg` already, the next one is `photo_2.jpg`.
 
 ### Camera Button
 A button variant that captures a photo from the device camera and uploads it, same handler signature as UploadButton.
