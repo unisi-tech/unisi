@@ -539,4 +539,4 @@ def start(user_type = User, http_handlers = None):
     # aiohttp's 0.0.0.0 (every interface) -- a browser gives the microphone
     # (dictation, Voice Mate) and the camera only to a secure origin, which
     # localhost is and 0.0.0.0 is not
-    web.run_app(app, port = config.port, print = lambda text: print(text.replace('0.0.0.0', 'localhost')))
+    web.run_app(app, host = config.host, port = config.port, print = lambda text: print(text.replace('0.0.0.0', 'localhost')))

@@ -26,7 +26,8 @@ import unisi
 unisi.start()
 ```
 
-The server listens on every interface; its start banner names `http://localhost:<port>` — open the app by it. A
+The server listens on every interface, so any device of the network opens the app; `host = 'localhost'` leaves it to
+this computer. Its start banner names `http://localhost:<port>` — open the app by it. A
 browser gives the microphone (`mic`, Voice Mate) and the camera only to a secure origin: `localhost`, `127.0.0.1`
 or https. At `http://0.0.0.0:<port>` and at a LAN address over http they answer `not-allowed` without asking.
 
@@ -37,6 +38,7 @@ Supported keys (from defaults in `unisi/utils.py`):
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `port` | int | `8000` | HTTP/WebSocket server port |
+| `host` | str/None | `None` | The interface the server listens on: `None` — all of them, `'localhost'` — this computer only |
 | `appname` | str | `"Unisi app"` | Default app header |
 | `upload_dir` | str | `"web"` | Upload/static exposed dir |
 | `hot_reload` | bool | `False` | Reload code changes: screens, blocks and any loaded app module — a changed module or block is unloaded together with everything importing it (transitively, incl. other blocks and screens: a block importing a changed block no longer keeps the old one), then the current screen reloads. In-place and atomic (temp file renamed over) saves both count. It works for the last connected page; in a shared session every view gets the new blocks together with the new screens (`reloader.show_reloaded`), every view showing that screen, or one the reload dropped as stale, opens it anew, and a closed page gives way to the view left in its session, or to the latest session that has a page. Module-level state of those modules is reset; `config.py` needs a restart |

@@ -802,8 +802,9 @@ class TestStart:
         monkeypatch.chdir(tmp_path)
         calls = {}
 
-        def fake_run_app(app, port=None, print=None):
+        def fake_run_app(app, host=None, port=None, print=None):
             calls["app"] = app
+            calls["host"] = host
             calls["port"] = port
             calls["print"] = print
 
@@ -882,6 +883,15 @@ class TestStart:
 
         assert "/one" in first_paths and "/one" not in second_paths
         assert "/two" in second_paths
+
+    def test_listens_on_the_host_of_the_config(self, no_op_start, monkeypatch):
+        """vidcreator, 2026-12-26: the app was open, with no password, to any
+        device of the network."""
+        server_mod.start()
+        assert no_op_start["host"] is None           # every interface
+        monkeypatch.setattr(server_mod.config, "host", "localhost")
+        server_mod.start()
+        assert no_op_start["host"] == "localhost"
 
     @pytest.mark.asyncio
     async def test_the_start_banner_names_localhost(self, no_op_start, capsys):

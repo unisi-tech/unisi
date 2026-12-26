@@ -85,6 +85,7 @@ set_defaults(config,  dict(
     monitor_tick = 0.005,
     pool = None,
     db_path = None,
+    host = None,      # the interface the server listens on: 'localhost' - this computer only; None - all of them
     lang = 'en-US',
     public_dirs = [],
     screens = [],     # the names of the screens open to strangers; [] - all of them are open to anyone
