@@ -35,6 +35,7 @@ class Page:
     def __init__(self, app, ws, path):
         self.app, self.ws, self.path = app, ws, list(path)
         self.log, self.rows, self.screen = [], [], "X"
+        self.unsure = None      # from this row on the page has not the rows that the server tells of: it has deleted some
 
     @property
     def shows(self):
@@ -49,7 +50,9 @@ class Page:
     async def receive(self):
         message = await self.ws.receive_json(timeout=5)
         self.log.append(message)
-        if isinstance(message, dict):
+        if message is None or not message.get("push"):
+            self.unsure = None
+        if message:
             self.apply(message)
         return message
 
@@ -94,7 +97,11 @@ class Page:
                 rows += [None] * (table["rows"]["length"] - len(rows))
         elif "update" in message and message["path"] == self.path:
             update, index, data = message["update"], message["index"], message.get("data")
-            if update == "delete":
+            if self.unsure is not None:     # which row it is the page can not tell: these are read again
+                length = message["length"] if update == "updates" else len(rows) + {"delete": -1, "update": 0, "add": 1}[update]
+                self.unsure = min(self.unsure, index)
+                rows[self.unsure:] = [None] * (length - self.unsure)
+            elif update == "delete":
                 del rows[index]
             elif update == "updates":
                 rows[index:index + len(data)] = data
@@ -117,10 +124,15 @@ class Page:
     async def press(self, button):
         return await self.say(None, path=[button, *self.path[1:]])
 
+    def keys(self, *numbers):
+        """`rows` of a message about these rows"""
+        return [self.rows[number][-1] for number in numbers]
+
     def taken(self, *numbers):
         """the page takes the rows away -> the value of the message"""
         for number in sorted(numbers, reverse=True):
             del self.rows[number]
+        self.unsure = min(numbers)
         return list(numbers) if len(numbers) > 1 else numbers[0]
 
     async def delete(self, *numbers, **more):

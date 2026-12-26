@@ -1,5 +1,5 @@
 # Copyright © 2024 UNISI Tech. All rights reserved.
-import functools, threading
+import functools, threading, weakref
 
 # Who changes rows, reads a portion of them or forms a message with them holds it for all of that: background work changes rows in
 # a thread, and a page has to get the changes in the order they were made, and a portion with those it was told of before (page.py).
@@ -105,6 +105,7 @@ class Dblist:
         # the chunks are put right by hand then, and stay good.
         self._synced_version = dbtable._version
         self.viewers = set()
+        self.units = weakref.WeakSet()      # the tables with these rows, of all sessions, on any screen (Table.__setattr__)
 
     # ------------------------------------------------------------------ #
     #  Serialisation helpers                                               #
@@ -132,6 +133,12 @@ class Dblist:
         for viewer in list(self.viewers):
             viewer.tell(change, key, cell)
         return change
+
+    def drop(self, index=None):
+        """The row is not there any more, or none is: what is selected in the tables is by number."""
+        for unit in list(self.units):
+            if unit.rows is self:
+                unit.drop_selected(index)
 
     def lose(self):
         """The rows are others now, and which of them nobody can tell: the numbers that will be told next mean nothing to those
@@ -333,6 +340,7 @@ class Dblist:
             if place is not None:
                 del self.dbtable.list[place]
             del self.cache[index]
+            self.drop(index)
             self.tell("delete", index, row[-1])
             return
 
@@ -354,6 +362,7 @@ class Dblist:
                          self.dbtable.read_rows(limit=1, after=chunk[-1][-1] if chunk else row_id))
             # Chunks beyond the modified one have stale offsets — evict them.
             self.clean_cache_from(next_delta_start)
+        self.drop(index)
         self.tell("delete", index, row_id)
 
     # ------------------------------------------------------------------ #
@@ -547,4 +556,5 @@ class Dblist:
         else:
             self._synced_version += 1
             self.delta_list = {0: []}
+        self.drop()
         self.tell("updates", 0, data=[], length=0)

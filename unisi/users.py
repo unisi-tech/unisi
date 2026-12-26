@@ -7,6 +7,7 @@ from .containers import Dialog
 from .multimon import notify_monitor, logging_lock, run_external_process
 from .dbunits import rows_lock
 from .page import Ready
+from .tables import present_value
 from .persist import UserPersistMixin
 from .sessions import session_registry
 from .modules import ModulesMixin, screen_info_from_module
@@ -743,14 +744,18 @@ class User(ModulesMixin, UserPersistMixin):
             self.last_message = ReceivedMessage({**vars(message), 'value': '***'})
         if elem.type != 'command' and event not in ('complete', 'get'):
             self.touched_units.add(elem)
-        if self.page:
-            self.page.asked(elem, message)
+        with rows_lock:
+            value, there = present_value(elem, message)
+            if self.page:
+                self.page.asked(elem, message, value)
+        if not there and event != 'changed':    # others have deleted its rows already
+            return Answer(event, message, []) if event == 'complete' else None
         handler = self.handlers.get((elem, event), None)
         if handler:
-            return await self.eval_handler(handler, elem, message.value)
+            return await self.eval_handler(handler, elem, value)
         attr = getattr(elem, event, None)
         if is_callable(attr):
-            result = await self.eval_handler(attr, elem, message.value)
+            result = await self.eval_handler(attr, elem, value)
             if event in ('complete', 'append', 'get'):
                 result = Answer(event, message, result)
             return result
@@ -759,10 +764,10 @@ class User(ModulesMixin, UserPersistMixin):
             # (e.g. a ParamBlock field built without a shared changed= handler) —
             # either way there's no handler to run, so accept the value directly
             if elem.type != 'command': #for command we can not set value, but we can have changed handler
-                elem.value = message.value
+                elem.value = value
         elif hasattr(elem, event):
             #set attribute only for declared properties
-            setattr(elem, event, message.value)
+            setattr(elem, event, value)
         else:
             error = f"{strpath(message.path)} doesn't contain '{event}' method type!"
             self.log(error)

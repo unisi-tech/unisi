@@ -1,7 +1,7 @@
 # Copyright © 2024 UNISI Tech. All rights reserved.
 from .units import Unit, ChangedProxy
 from .common import *
-from .dbunits import Dblist
+from .dbunits import Dblist, rows_lock
 from .llmrag import get_property
 import asyncio, dataclasses
 from collections import OrderedDict
@@ -203,6 +203,34 @@ def accept_cell_value(table, dval: dict):
             pass            
     set_cell(table.rows[dval['delta']], dval['cell'], value)
             
+def present_value(table, message):
+    """The value of a message about rows that tells them by their last cells as well (`rows`, docs/protocol.md 4.1), with the numbers
+    they have now: others may have deleted some above them since. Those that are gone drop out -> the value, is any of them there?"""
+    value, event, keys = message.value, message.event, message.rows
+    if keys is None or not isinstance(getattr(table, 'rows', None), Dblist):
+        return value, True
+    match event:
+        case 'changed' | 'delete':
+            numbers = value if isinstance(value, list) else [] if value is None else [value]
+        case 'modify':
+            numbers = [value['delta']]
+        case 'update' | 'complete':
+            numbers = [value[1][0]]
+        case _:
+            return value, True
+    if not isinstance(keys, list) or len(keys) != len(numbers):
+        raise ValueError(f"`rows` has to be a list of the last cells of the rows {numbers}")
+    places = [table.rows.place(last=key, near=number) for key, number in zip(keys, numbers)]
+    places = [place for place in places if place is not None]
+    place = places[0] if places else None
+    if event == 'modify':       # (`id` is the number of the row too)
+        value = {**value, **{name: place for name in ('delta', 'id') if value.get(name) == value['delta']}}
+    elif event in ('update', 'complete'):
+        value = [value[0], [place, *value[1][1:]]]
+    else:
+        value = places if isinstance(value, list) else place
+    return value, bool(places)
+
 def set_link(rows, index, master_id):
     """Many-to-one: the row belongs to the row of the other table with this ID, None -- to no one."""
     rows.update_cell(index, rows.dbtable.node_columns.index(rows.dbtable.LINK_ID), master_id)
@@ -413,6 +441,26 @@ class Table(Unit):
 
         if getattr(self,'edit', True): 
             set_defaults(self,{'delete': delete_table_row, 'append': append_table_row, 'modify': accept_cell_value})   
+
+    def __setattr__(self, name, value):
+        super().__setattr__(name, value)
+        if name == 'rows' and isinstance(value, Dblist):
+            with rows_lock:
+                value.units.add(self)
+
+    def drop_selected(self, index = None):
+        """The row *index* is deleted, all of them if there is no index: the other selected rows are still the ones that were selected."""
+        def left(number):
+            return type(number) is not int or index is not None and number != index
+        def moved(number):
+            return number - 1 if type(number) is int and number > index else number
+        value = self.value
+        if isinstance(value, list | tuple):
+            value = [moved(number) for number in value if left(number)]
+        else:
+            value = moved(value) if left(value) else None
+        if value != self.value:
+            self.value = value
 
     def _after_persist_restore(self):
         """Called once, generically, right after persist.py finishes

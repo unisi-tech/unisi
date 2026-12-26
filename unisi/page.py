@@ -63,16 +63,23 @@ class Shown:
         on goes after the answer."""
         return bool(self.append and self.later)
 
-    def asked(self, message):
-        """The page has done this itself: has taken rows away, has put a value in a cell. A new row comes with the answer."""
-        value, rows = message.value, self.rows
+    def asked(self, message, value):
+        """The page has done this itself: has taken rows away, has put a value in a cell. A new row comes with the answer.
+        *value*: that of the message, with the numbers that its rows have now."""
+        rows = self.rows
         def keys(*numbers):
             return [rows.row(number)[-1] for number in numbers if type(number) is int and 0 <= number < len(rows)]
         match message.event:
             case 'append':
                 self.append = message
             case 'delete':
-                self.gone.update(keys(*value) if isinstance(value, (list, tuple)) else keys(value))
+                taken = keys(*value) if isinstance(value, (list, tuple)) else keys(value)
+                told = [key for change, key in self.news + self.later if change and change['update'] == 'delete']
+                if lost := [key for key in message.rows or () if key not in taken]:         # others have deleted them
+                    taken += [key for key in lost if key in told]
+                    if any(key not in told for key in lost):    # it has taken away one more when it was told of that
+                        self.later = [WHOLE]
+                self.gone.update(taken)
                 for news in self.news, self.later:      # they have not gone yet: the page gets them when the rows are not there
                     waiting, news[:] = news[:], []
                     for change, key in waiting:
@@ -234,12 +241,12 @@ class Page:
             self.closed = True
             self.forget(*self.tables.values())
 
-    def asked(self, unit, message):
+    def asked(self, unit, message, value):
         """The page asks the server to do to the table what it has done itself."""
         with rows_lock:
             shown = self.tables.get(unit)
             if shown and shown.rows is unit.rows:
-                shown.asked(message)
+                shown.asked(message, value)
 
     def tell(self):
         """What has changed in the tables goes to the end of the line."""

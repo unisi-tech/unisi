@@ -358,6 +358,12 @@ def night_job():                    # in a thread
 - The page that has asked for a change shows it already and is not told of it.
   If a `delete` handler does not delete a row (it may ask first), the page shows
   it again.
+- What a user has selected stays the same rows: when somebody deletes one above
+  them, the numbers in `table.value` move, on every screen of every session, and
+  the number of a deleted row drops out. The numbers that a handler has got do not
+  move: after an `await` take them from `table.value`, or keep the ID of the row
+  (`row[-1]`) and ask where it is with `table.rows.place(row_id)` (`None`: it has
+  been deleted).
 - A search or a link filter gives rows of its own: a change made there is made
   in the table and the others see it, but what the others do does not come there
   until the next search or selection.

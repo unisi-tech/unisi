@@ -264,6 +264,10 @@ messages answer nothing: they carry `"push": true` (2).
   the page has taken away is not deleted by the handler: it has to be shown again.
 - Changes that others make do not come to a page that shows a selection: it is
   as it was when it was made.
+- What the user has selected (`value` of the table) is numbers too. When a row is
+  deleted, the server keeps the same rows selected: the numbers after it are one
+  less, and its own drops out. It sends nothing about that: a client does the same
+  with its `value` when `delete` comes.
 
 ## 4. Client → Server Messages
 
@@ -282,6 +286,26 @@ messages answer nothing: they carry `"push": true` (2).
   block sends `"close"`, and its `path` is the one name of the block: `["B1"]`.
 - `value` — whatever that event expects: the new field value for
   `"changed"`, a row index for `"get"`, etc.
+- `rows` (optional) — for a DB-backed `Table`: the last cells of the rows whose
+  numbers stand in `value`, in the same order. The last cell is what tells a row
+  from the others: its ID, or the ID of the link in linked rows. Another user may
+  delete a row above while the user acts, and the number then means the next row
+  by the time the message is handled. With `rows` the server puts in `value` the
+  numbers that these rows have now, before the handler gets it:
+
+  ```json
+  {"path": ["Items", "B1"], "event": "changed", "value": 10, "rows": [11], "screen": "Main"}
+  {"path": ["Items", "B1"], "event": "delete", "value": [31, 33], "rows": [32, 34], "screen": "Main"}
+  {"path": ["Items", "B1"], "event": "modify", "value": {"delta": 10, "cell": 0, "value": "x", "id": 10}, "rows": [11], "screen": "Main"}
+  {"path": ["Items", "B1"], "event": "update", "value": ["x", [10, 0]], "rows": [11], "screen": "Main"}
+  {"path": ["Items", "B1"], "event": "complete", "value": ["x", [10, 0]], "rows": [11], "screen": "Main"}
+  ```
+
+  Rows that are not there any more drop out. If none is left, the handlers of
+  `delete`, `modify` and `update` are not called, that of `changed` gets `null`
+  or `[]` (nothing is selected), and `complete` is answered with an empty list.
+  `message` in the answer is as it was sent. Without `rows` a number is just a
+  number, whatever row has it, so every client SHOULD send it.
 - `screen` (optional) — the `name` of the screen the client was displaying
   when it produced the event. A `path` names its target only by element and
   block names, so it means something only on that screen. The client keeps
