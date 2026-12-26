@@ -425,7 +425,7 @@ Every unit below, and every `Block`, also accepts a `tooltip` kwarg — a hint f
 - `HTML(name, html_string, changed?, scale?, edit?)`
 - `Chat(name, messages?, changed?, mic?, placeholder?, scale?)` — a conversation (a person and an agent, an LLM, other people). `value` is
   the list of its messages, each a dict: `text` — Markdown as GitHub shows it (headings, lists, tables, code; HTML in it too, so
-  colours and sizes of letters), `sent` — `True` for the user's own (on the right, in the accent colour), `note` — `True` for a
+  colours and sizes of letters; nothing in it runs a script or lies over the page), `sent` — `True` for the user's own (on the right, in the accent colour), `note` — `True` for a
   side line (small, without a bubble: what the other side is doing), `name`, `stamp`, `options` — answers the user can press,
   `reply` — a card: the message stands out among the others (the accent tint and a bar at its left), and its comment button puts
   this text (a reference to the card, «On remark 1a2b: ») into the input, a line of its own after what is typed, and focuses
@@ -456,7 +456,7 @@ Every unit below, and every `Block`, also accepts a `tooltip` kwarg — a hint f
   New `fragments` do not interrupt what is watched if the fragment on the screen is among them (the same `url`, `start` and `end`) and
   `value` asks for nothing new: only the next one is loaded anew, if it is another. `position` is on the timeline of the new fragments.
   Otherwise the player begins anew at `value`. Any update of the player comes with the place that the server knows, that of a moment
-  ago: a place that the player has reported in the last 3 s does not move a film that goes on.
+  ago: a place that the player has reported itself does not move a film that goes on.
   While the mouse is over the timeline, a box above it tells what is under the pointer — the place a click goes to: the time
   in the stream, the number of the fragment, the seconds into it and its length, its file name.
   `keys = {key: button name}` (optional, e.g. `{'Enter': 'Add remark', '-': '_Ignore'}`; key —
@@ -1134,10 +1134,12 @@ Steps 1–3 all apply the same traversal protection as the original webpath look
 **Why the step-3 fallback exists.** The bundled client's production build hardcodes its webpack `publicPath` as `"/"` and references its own entry scripts with root-relative paths (`/js/<hash>.js`), not paths relative to wherever its HTML was actually served from. A `<base>` tag doesn't change that — it only affects relative URLs, not ones that already start with `/`. So even while the bundled client's `index.html` is being viewed through `/default`, the browser still requests its JS/CSS/icons from unprefixed root paths like `/js/<hash>.js`. Without step 3, those requests would 404 against a custom client's own root instead of resolving, and `/default` would render as an unstyled, non-functional shell whenever a different `web_client` is active. Step 3 is what keeps `/default` genuinely usable in that case; as a side effect it also lets a custom client omit files (favicon, fonts, ...) it's happy to inherit from the bundled one.
 
 **A restarted server with a new client build.** The client's `index.html` goes out with `Cache-Control: no-cache`, its
-scripts by hashed names. A page left open while the server was restarted shows **Reconnect**; the bundled client then asks
+scripts by hashed names. A page left open while the server was restarted connects again by itself: it tries in a second,
+then more and more seldom, up to half a minute. If the user has entered something in it, it shows **Reconnect** and waits:
+the server has forgotten the session, and its values would take the place of what is on the page. The bundled client asks
 the server for `index.html` first and, when it names other scripts than the page runs, reloads the page instead of
 reconnecting it — otherwise the old code would go on (a unit of a type it does not know, a new `Chat` say, drawn as a
-button). While the server does not answer, each attempt ends in the red notification «Connection attempt failed!».
+button). While the server does not answer, each click at the button ends in the red notification «Connection attempt failed!».
 
 **Startup validation.** `start()` calls `warn_if_web_client_misconfigured()`, which prints a warning (not a hard failure) if `config.web_client` is set but has no `index.html` at its root. A misconfigured `web_client` degrades gracefully rather than breaking the app: every lookup against it simply misses, so `/` ends up served entirely by the bundled client via the step-3 fallback until the path is fixed.
 
