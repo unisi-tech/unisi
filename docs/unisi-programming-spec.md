@@ -675,7 +675,7 @@ table = Table("Videos", headers=["Video", "Duration", "Owner"], rows=[
   same "named row" way as a dataclass instance, never the silent
   wrong-key corruption a bare dict would otherwise accept from a
   positional edit), just permanently dicts instead of the original class.
-- Wire format: a dataclass row serializes (via `jsonpickle`) as a JSON
+- Wire format: a dataclass row serializes (`unisi/tojson.py`) as a JSON
   *object* (`{"field": value, ...}`), not the array shape
   `docs/protocol.md` describes for row data — the bundled default web
   client expects arrays and will not render a dataclass row correctly.

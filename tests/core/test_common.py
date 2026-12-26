@@ -11,6 +11,7 @@ interaction with a real call stack) still don't need a *User* -- just real
 Python call frames, which any test function already provides.
 """
 import asyncio
+import json
 
 import pytest
 
@@ -426,32 +427,20 @@ class TestReceivedMessage:
 
 
 class TestToJson:
+    """What is encoded and how: test_tojson.py. The spaces between the values are the encoder's own (see tojson.py)."""
     def test_encodes_plain_dict(self):
-        assert toJson({"a": 1}) == '{"a": 1}'
+        assert json.loads(toJson({"a": 1})) == {"a": 1}
 
     def test_encodes_arg_object_by_its_dict(self):
         obj = ArgObject(a=1, b=2)
-        # unpicklable=False -- plain JSON, no jsonpickle type tags.
-        assert toJson(obj) == '{"a": 1, "b": 2}'
+        assert json.loads(toJson(obj)) == {"a": 1, "b": 2}
 
     def test_encodes_list(self):
-        assert toJson([1, 2, 3]) == "[1, 2, 3]"
+        assert json.loads(toJson([1, 2, 3])) == [1, 2, 3]
 
     def test_non_string_dict_keys_are_plain_stringified_not_json_prefixed(self):
-        # Pins the deliberate keys=False choice: a jsonpickle 5.0
-        # keys=True default would instead emit {"json://1": "int-key"}
-        # (its round-trip-preserving encoding for non-string keys), which
-        # a plain JS/JSON consumer -- toJson's only real audience, since
-        # it always encodes unpicklable=False -- has no way to make sense
-        # of.
-        assert toJson({1: "int-key"}) == '{"1": "int-key"}'
-
-    def test_does_not_emit_the_jsonpickle_keys_deprecation_warning(self, recwarn):
-        toJson({"a": 1})
-        assert not any(
-            issubclass(w.category, DeprecationWarning) and "keys will default to True" in str(w.message)
-            for w in recwarn.list
-        )
+        # a page gets plain JSON: "1", not the "json://1" of an encoder that is to read the key back as a number
+        assert json.loads(toJson({1: "int-key"})) == {"1": "int-key"}
 
 
 class TestSetDefaults:

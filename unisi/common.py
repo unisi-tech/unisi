@@ -1,15 +1,20 @@
 # Copyright © 2024 UNISI Tech. All rights reserved.
-import jsonpickle, inspect, asyncio, warnings
+import inspect, asyncio
+from .tojson import toJson
 
 UpdateScreen = True
 Redesign = 2
 
 def flatten(*arr):
-    for a in arr:
-        if isinstance(a, list | tuple):
-            yield from flatten(*a)
-        else:
+    stack = [iter(arr)]
+    while stack:
+        for a in stack[-1]:
+            if isinstance(a, (list, tuple)):
+                stack.append(iter(a))
+                break
             yield a
+        else:
+            stack.pop()
 
 def index_of(lst, target):  
   try:
@@ -71,33 +76,16 @@ def equal_dicts(dict1, dict2):
     return dict1.keys() == dict2.keys() and all(dict1[key] == dict2[key] for key in dict1)
 
 class ArgObject:
-    # jsonpickle's pickler probes `getattr(obj, '_jsonpickle_exclude', ())`
-    # (see jsonpickle.pickler.Pickler._flatten_obj_instance) using
-    # getattr()'s 3-argument form, which only falls back to the default
-    # when the attribute lookup raises AttributeError. __getattr__ below
-    # never raises -- it returns None for *any* missing name -- so without
-    # this explicit class attribute the probe finds this class's own
-    # __getattr__-synthesized None instead of jsonpickle's own default,
-    # and `set(None)` blows up with "TypeError: 'NoneType' object is not
-    # iterable" for every single ArgObject (including empty_app) passed to
-    # toJson()/jsonpickle.encode. Declaring the real jsonpickle default
-    # here as an ordinary class attribute means normal attribute lookup
-    # finds it directly and never reaches __getattr__ at all.
-    _jsonpickle_exclude = ()
-
     def __init__(self, **kwargs):
         self.__dict__.update(kwargs)
     def __getattr__(self, name):
         """return None for unknown props.
 
-        MERGED FIX: only for "ordinary" (non-underscore) names. The
-        _jsonpickle_exclude class attribute above already covers
-        jsonpickle's specific probe (found by normal attribute lookup,
-        without ever reaching this method) -- this is the general case:
+        MERGED FIX: only for "ordinary" (non-underscore) names:
         unconditionally returning None for *every* missing attribute,
         dunder and other underscore-prefixed introspection names included,
         silently breaks the standard getattr(obj, name, default)/hasattr()
-        idiom for any *other* third-party code that probes for optional
+        idiom for any third-party code that probes for optional
         hooks (e.g. hasattr(obj, '__getnewargs__') would incorrectly
         report True), since it never sees the AttributeError that
         default-fallback and hasattr() rely on. Leading-underscore/dunder
@@ -126,25 +114,6 @@ class ReceivedMessage(ArgObject):
     @property
     def admin_type(self):
         return self.path == ['admin']
-
-def toJson(obj):
-    # keys=False is pinned deliberately, not left as an implicit default:
-    # jsonpickle 5.0.0 will flip its own default to keys=True, but that
-    # mode only makes sense for output meant to be *unpickled* back into
-    # Python (it prefixes non-string dict keys with "json://" so the
-    # original key type survives a round trip -- e.g. {1: 'x'} becomes
-    # {"json://1": "x"}). toJson always calls unpicklable=False -- this
-    # output is for a plain JS/JSON consumer that will never round-trip
-    # through jsonpickle -- so keys=True would actively corrupt any
-    # non-string-keyed dict for that consumer instead of the harmless
-    # str(key) coercion keys=False gives it. Suppress just that one
-    # warning rather than silence DeprecationWarning wholesale, so any
-    # other, unrelated deprecation surfaces normally.
-    with warnings.catch_warnings():
-        warnings.filterwarnings(
-            'ignore', message='keys will default to True', category=DeprecationWarning
-        )
-        return jsonpickle.encode(obj, unpicklable=False, keys=False)
 
 def set_defaults(self, param_defaults : dict):
     for param, value in param_defaults.items():

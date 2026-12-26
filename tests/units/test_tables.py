@@ -303,7 +303,7 @@ class TestAppendTableRowNonPersistent:
 #                                                                          #
 #  One known, accepted trade-off: the wire protocol (docs/protocol.md      #
 #  §3.3) documents rows as "plain arrays ... not objects", but a           #
-#  dataclass row is exactly that -- an object -- once jsonpickle gets to   #
+#  dataclass row is exactly that -- an object -- once toJson() gets to     #
 #  it, same as before this fix. Converting rows only for the outgoing     #
 #  JSON snapshot (leaving table.rows itself untouched) is possible via a   #
 #  Table.__getstate__ override, but isn't done here -- see the writeup    #

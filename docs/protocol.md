@@ -43,6 +43,12 @@ Every message in both directions is JSON — no exceptions. A single
 order as a batch — the client can coalesce several changes (e.g. multiple
 fields losing focus at once) into one WebSocket frame.
 
+A Python value JSON has no form for goes as the nearest one: `NaN`, an
+infinity and a function are `null`; a `Decimal`, a `UUID`, a path and a date
+are strings; a tuple, a set, a numpy array and a pandas column are arrays; an
+enum is its value; any other object is an object of its fields. An object met
+inside itself is `null` there.
+
 ## 3. Server → Client Messages
 
 Every server→client message is a JSON object with a `"type"` field. The
@@ -93,13 +99,13 @@ or a handler returning `True`/`Redesign`).
   its rows here if there are more than the page size — `rows` is instead
   `{"length": <total>, "limit": <page size>, "data": [...first page...]}`.
   Fetching further pages is the client's job — see 3.3.
-- A non-DB-backed `Table`'s `rows` inlines directly as whatever
-  `jsonpickle` makes of the Python value. The conventional `list[list]`
+- A non-DB-backed `Table`'s `rows` inlines directly as the JSON of the
+  Python value (section 2). The conventional `list[list]`
   row becomes a JSON array of arrays, matching 3.3's "plain arrays ...
   not objects" shape. A `list[<dataclass instance>]` row
   (`docs/unisi-programming-spec.md` §12) does not: each row becomes a
-  JSON *object* (`{"field": value, ...}`) instead, since that's
-  `jsonpickle`'s default handling of an arbitrary object — this server
+  JSON *object* (`{"field": value, ...}`) instead, as any object with
+  fields does — this server
   doesn't special-case it either way. (Checked at the Python/`toJson()`
   level for this note, not independently re-verified with a live
   WebSocket client.)

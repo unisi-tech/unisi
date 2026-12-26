@@ -430,6 +430,26 @@ class User(ModulesMixin, UserPersistMixin):
                             return bl
 
     def find_path(self, elem) -> list:
+        """by the parent links, each step checked against the tree; a unit they do not lead to is searched for"""
+        def within(items, target):
+            return any(e is target for e in flatten(items))
+        if isinstance(elem, ChangedProxy):
+            elem = elem._obj
+        screen, path, e = self.screen, [], elem
+        parents = getattr(screen, '_parents', None)
+        if parents and isinstance(elem, Unit) and not getattr(self, 'active_dialog', None):
+            while (parent := parents.get(e)) is not None:
+                path.append(e.name)
+                if parent is screen:
+                    if within(screen.blocks, e):
+                        return path
+                    break
+                if not within(parent.value, e):
+                    break
+                e = parent
+        return User._search_path(self, elem)
+
+    def _search_path(self, elem) -> list:
         def find_in_block(block, elem, path):
             # No `if block == elem: ...` check here on purpose: every call
             # site below (the loop right under this closure, and the
