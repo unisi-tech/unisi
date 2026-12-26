@@ -56,6 +56,7 @@ import difflib
 import json
 import math
 import os
+import re
 import shutil
 import sqlite3
 import uuid
@@ -1100,7 +1101,8 @@ class Dbtable:
         searchable columns.
 
         Non-searchable types (BLOB, JSON) are skipped to avoid false
-        positives and SQLite LIKE errors on binary data.
+        positives and SQLite LIKE errors on binary data. The signs LIKE
+        takes for a pattern, % and _, are looked for as they are.
 
         Args:
             search:      The search string supplied by the client.
@@ -1113,7 +1115,7 @@ class Dbtable:
         if not search:
             return "", []
 
-        pattern = f"%{search}%"
+        pattern = "%" + re.sub(r"([%_\\])", r"\\\1", str(search)) + "%"
         prefix = f"{table_alias}." if table_alias else ""
 
         conditions = []
@@ -1121,7 +1123,7 @@ class Dbtable:
         for col in self.node_columns:
             col_type = self.table_fields.get(col, "TEXT").upper()
             if col_type in self._SEARCHABLE_TYPES:
-                conditions.append(f"CAST({prefix}[{col}] AS TEXT) LIKE ?")
+                conditions.append(f"CAST({prefix}[{col}] AS TEXT) LIKE ? ESCAPE '\\'")
                 params.append(pattern)
 
         if not conditions:

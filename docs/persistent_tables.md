@@ -315,7 +315,8 @@ Client JSON examples:
 ### 3.7 Search
 
 The `search` event filters rows by substring match across all text and numeric
-columns (`LIKE`). `BLOB`, `JSON`, and `POINT` columns are skipped — for
+columns (`LIKE`; `%` and `_` in the string are ordinary signs, not a pattern).
+`BLOB`, `JSON`, and `POINT` columns are skipped — for
 geo-spatial "find rows near here" queries, use `search_within_radius`/
 `search_nearest` instead (see [§11](#11-geo-spatial-fields)).
 

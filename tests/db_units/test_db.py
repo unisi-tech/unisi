@@ -1067,6 +1067,15 @@ class TestSearch:
         t = self._seed(db)
         assert len(t.search_rows("zzz_no_such_thing")) == 0
 
+    @pytest.mark.parametrize("search, found", [
+        ("_", ["a_b", "a_"]), ("%", ["100%"]), ("a_", ["a_b", "a_"]), ("0%", ["100%"]), ("a_b", ["a_b"]), ("%%", []),
+        ("\\", ["C:\\dir"]), (":\\d", ["C:\\dir"]), ("\\_", []), ("a", ["a_b", "axb", "a_"]), ("'", ["it's"]), (100, ["100%", "1001"])])
+    def test_regression_signs_of_a_pattern_are_signs(self, db, search, found):
+        """`_` found every row that has a letter, `100%` all that have 100."""
+        t = db.create_table("T", {"name": "TEXT"})
+        t.append_rows([["a_b"], ["axb"], ["a_"], ["100%"], ["1001"], ["C:\\dir"], ["it's"]])
+        assert [row[0] for row in t.search_rows(search)] == found
+
     def test_skips_non_searchable_json_and_blob_columns_without_erroring(self, db):
         t = db.create_table("T", {"name": "TEXT", "meta": "JSON", "blob": "BLOB"})
         t.append_row(["Alice", {"k": "v"}, b"\x00\x01"])
