@@ -499,11 +499,40 @@ class TestSelection:
         assert row == ["new", 26] and names(found) == ["n2", "n20", "n21", "n22", "n23", "edited", "new", "n26", "n27"]
         assert names(self.table.list)[-4:] == names(self.table.read_rows(after=24)) == ["edited", "new", "n26", "n27"]
 
-    def test_clear(self, names):
+    def test_regression_clear_deletes_the_found_rows_and_no_others(self, names):
+        """All the rows of the table went."""
+        found = self.table.search_rows("n2")
+        whole, here = Viewer(self.table.list), Viewer(found)
+        found.clear()
+        assert names(found) == [] and names(self.table.list) == names(self.table.read_rows(limit=99)) == \
+            [f"n{i}" for i in range(25) if i not in (2, 20, 21, 22, 23, 24)]
+        assert whole.told == [("delete", i, i + 1, None) for i in (24, 23, 22, 21, 20, 2)]
+        assert here.told == [("updates", 0, None, None)]
+        found.clear()                                   # there is nothing to delete any more
+        assert len(self.table.list) == 19 and len(whole.told) == 6
+
+    def test_clear_deletes_all_of_them_or_none(self, names, db):
+        goods = db.create_table("Goods", {"name": "TEXT"})
+        goods.setup_fk("T")
+        goods.append_row(["apple", 22])                 # it refers to n21
         found = self.table.search_rows("n2")
         whole = Viewer(self.table.list)
-        found.clear()
-        assert len(found) == len(self.table.list) == 0 and whole.told == [("updates", 0, None, None)]
+        with pytest.raises(ValueError, match="has not deleted"):
+            found.clear()
+        assert len(found) == 6 and len(self.table.list) == 25 and whole.told == []
+
+    def test_clear_of_linked_rows(self, names, db):
+        """A row that is there twice, by two links, and rows that another user has deleted already."""
+        tags = db.create_table("Tags", {"name": "TEXT"})
+        relname, _ = self.table.setup_junction("Tags", {})
+        red, big = (tags.append_row([name])[-1] for name in ("red", "big"))
+        for row, tag in (1, red), (3, red), (3, big), (5, big):
+            self.table.add_link(row, "Tags", tag, link_index_name=relname)
+        linked = self.table.calc_linked_rows(relname, [red, big], "Tags", include_rels=True)
+        assert names(linked) == ["n0", "n2", "n2", "n4"]
+        del self.table.list[0]
+        linked.clear()
+        assert names(self.table.list)[:4] == ["n1", "n3", "n5", "n6"] and len(self.table.list) == 22
 
     def test_remove_and_pop(self, names):
         found = self.table.search_rows("n2")
@@ -1271,7 +1300,7 @@ class TestMirrorStress:
                     "cell": lambda: table.list[number].__setitem__(1, 77), "row": lambda: table.list.__setitem__(number, ["other", 5, row[-1]]),
                     "delete_row": lambda: table.delete_row(row[-1]), "delete_rows": lambda: table.delete_rows([*some(ids), 9999]),
                     "update": lambda: table.update(row[-1], {"n": 55}), "update_row": lambda: db.update_row("T", row[-1], {"name": "other"}),
-                    "assign_row": lambda: table.assign_row(["n5", 6, row[-1]]),
+                    "assign_row": lambda: table.assign_row(["n5", 6, row[-1]]), "found.clear": found.clear,
                     "a statement": lambda: (db.execute("DELETE FROM T WHERE ID = ?", (row[-1],)), page.value.clear(), table.init_list())}
             if len(found):
                 changes |= {"found.del": lambda: found.__delitem__(-1), "found.cell": lambda: found[0].__setitem__(1, 88)}

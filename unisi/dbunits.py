@@ -564,13 +564,14 @@ class Dblist:
 
     @locked
     def clear(self, detach=False):
-        if self.cache is not None:
-            self.dbtable.list.clear(detach)
-            self.cache.clear()
-        elif not self.dbtable._clear():
+        """Delete the rows: of a selection (the found ones, the linked ones) those that are in it, and not the others of the table."""
+        table = self.dbtable
+        if not (table._clear() if self.cache is None else table.delete_rows([self.id_of(row) for row in self.cache])):
             raise ValueError("The database has not deleted the rows: those of another table may refer to them")
-        else:
+        if self.cache is None:
             self._synced_version += 1
             self.delta_list = {0: []}
+        else:
+            self.cache.clear()
         self.move()
         self.tell("updates", 0, data=[], length=0)

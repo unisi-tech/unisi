@@ -289,6 +289,10 @@ row = dbtable.get(42)
 dbtable.delete_row(42)
 dbtable.append_row(row)
 
+# Delete the rows that are shown: all of the table, or in a search or under a
+# link filter the found (linked) ones and no others
+users.rows.clear()
+
 # Clear the entire table
 dbtable.clear()
 ```
@@ -372,7 +376,8 @@ def night_job():                    # in a thread
   been deleted).
 - A search or a link filter gives rows of its own: a change made there is made
   in the table and the others see it, but what the others do does not come there
-  until the next search or selection.
+  until the next search or selection. `rows.clear()` there deletes these rows and
+  leaves the others in the table.
 - What is changed by the ID of a row, through `Dbtable` (`dbtable.update`,
   `append_row`, `delete_rows` ...) or `db.update_row`, is on the pages at once
   just the same: a web hook, a timer or a script does not have to know the

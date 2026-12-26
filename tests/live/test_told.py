@@ -650,6 +650,22 @@ async def test_the_statements_of_the_app(run):
     assert a.shows[20] == "n20!" and a.told() == []
 
 
+async def test_clear_of_the_found_rows(run):
+    """All the rows of the table were deleted."""
+    app = await run(TABLE + """
+def drop(*_): t.rows.clear()
+blocks = [Block('B', [Button('Drop', drop)], t)]
+""")
+    a, b = await app.pages(2)
+    await a.say("n2", "search")
+    await a.press("Drop")
+    assert a.shows == [] and len(app.names()) == 19
+    await same(app, b)
+    assert b.told() == [("delete", i) for i in (24, 23, 22, 21, 20, 2)]
+    await a.say("", "search")
+    await same(app, a)
+
+
 async def test_a_link_that_is_set_or_taken_away(run):
     """The rows of the others kept the old one until the screen was opened again."""
     app = await run(TABLE + """
