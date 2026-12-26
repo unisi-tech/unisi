@@ -1278,6 +1278,18 @@ class TestTableLinkedManyToMany:
 
         assert [row[0] for row in orders.rows] == ['Widget']  # visible under Alice's filter
 
+    def test_regression_an_appended_row_has_the_cells_the_linked_rows_have(self, memdb):
+        """src_id and tgt_id of the link came into it ahead of the fields of the link, and were shown in their columns."""
+        users = make_users(memdb, ['Alice', 'Bob'])
+        orders = Table('Orders', id='Orders', fields={'item': str}, link=[users, {'qty': int, 'note': str}])
+        users.value = 1
+        orders.__link_table_selection_changed__(users, 1)
+        orders.append(orders, '')
+        assert orders.append(orders, '') == [None, 2, None, None, 2]
+        appended = [list(row) for row in orders.rows]
+        orders.__link_table_selection_changed__(users, 1)
+        assert appended == [list(row) for row in orders.rows]
+
     def test_append_with_no_master_selected_creates_no_link(self, memdb):
         users = make_users(memdb, ['Alice'])
         orders = Table('Orders', id='Orders', fields={'item': str}, link=[users, {'qty': int}])

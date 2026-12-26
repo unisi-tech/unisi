@@ -246,8 +246,8 @@ def append_table_row(table, search_str = ''):
                     # many-to-many: insert junction row
                     relation = table.rows.dbtable.add_link(
                         new_row[-1], link_table.id, master_id, link_index_name=rel_name)
-                    if relation:
-                        new_row.extend(relation)
+                    if relation:        # its fields and ID, without src_id and tgt_id: as in calc_linked_rows
+                        new_row.extend(relation[2:])
                 break      
     else:           
         new_row = _blank_row_like(table.rows, len(table.headers))

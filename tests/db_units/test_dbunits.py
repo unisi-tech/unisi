@@ -12,6 +12,7 @@ Organisation
   TestDelItem             - __delitem__, incl. the chunk-borrow-on-delete path
   TestFirstPortion        - __getstate__: the rows a table is sent with
   TestRemovePopInsert     - remove()/pop()/insert()
+  TestSelection           - a list with a cache: found rows, rows near a point
   TestAppendExtend        - append()/extend(), incl. chunk-boundary regressions
   TestDirectDbtableBypass - self-healing when Dbtable is mutated directly
   TestUpdateCell          - update_cell() for node fields and relation fields
@@ -353,6 +354,62 @@ class TestRemovePopInsert:
 
 
 # ────────────────────────────────────────────────────────────────────────── #
+#  A selection of the rows                                                    #
+# ────────────────────────────────────────────────────────────────────────── #
+
+class TestSelection:
+    """Its numbers are its own, the rows are those of the table."""
+
+    @pytest.fixture
+    def names(self, db):
+        """names(rows) -> the first cells; the table has 25 rows, 10 to a portion"""
+        self.table = db.create_table("T", {"name": "TEXT"}, limit=10)
+        self.table.list.extend([[f"n{i}"] for i in range(25)])
+        return lambda rows: [row[0] for row in rows]
+
+    def test_regression_deletes_go_to_the_rows_that_are_shown(self, names):
+        """The row was taken out of a copy, not of the selection: the second delete came to the row deleted already."""
+        found = self.table.search_rows("n1")            # n1, n10 ... n19 -- the first ten of them
+        del found[0]
+        del found[0]
+        assert names(found) == [f"n{i}" for i in range(11, 19)]
+        left = [f"n{i}" for i in range(25) if i not in (1, 10)]
+        assert names(self.table.read_rows(limit=25)) == names(self.table.list) == left
+
+    def test_regression_the_others_get_the_place_in_the_whole_table(self, names):
+        found = self.table.search_rows("n2")            # n2, n20 ... n24
+        dbupdates[self.table.id].clear()
+        del found[1]
+        assert [(u["update"], u["index"]) for u in dbupdates[self.table.id]] == [("delete", 20)]
+
+    def test_remove_and_pop(self, names):
+        found = self.table.search_rows("n2")
+        found.remove(self.table.list[20])               # n20, by the row of the whole list
+        assert found.pop()[0] == "n24" and found.pop(0)[0] == "n2"
+        assert names(found) == ["n21", "n22", "n23"]
+        assert names(self.table.list) == [f"n{i}" for i in range(25) if i not in (2, 20, 24)]
+        with pytest.raises(ValueError):
+            found.remove(self.table.list[0])            # it is in the table, not in the selection
+
+    def test_a_row_another_user_has_deleted_only_leaves_the_selection(self, names):
+        found = self.table.search_rows("n2")
+        del self.table.list[20]
+        del found[1]
+        assert names(found) == ["n2", "n21", "n22", "n23", "n24"] and len(self.table.list) == 24
+
+    def test_regression_the_id_is_not_always_the_last_cell(self, db):
+        """A row found near a point ends with the distance: it was taken for the ID, and another row was deleted or none."""
+        places = db.create_table("P", {"name": str, "position": (float, float)})
+        places.list.extend([[f"p{i}", [100 + i / 100, 13.0]] for i in range(6)])
+        near = places.search_within_radius("position", 13.0, 100.032, 1.5)
+        assert [row[0] for row in near] == ["p3", "p4", "p2"]
+        del near[0]
+        near.remove(near[0])
+        assert [row[0] for row in near] == ["p2"]
+        assert [row[0] for row in places.list] == ["p0", "p1", "p2", "p5"]
+
+
+# ────────────────────────────────────────────────────────────────────────── #
 #  append() / extend() -- including chunk-boundary regressions               #
 # ────────────────────────────────────────────────────────────────────────── #
 
@@ -656,6 +713,24 @@ class TestUpdateCell:
         assert result is None  # cache-mode: no streaming update
         assert linked[0] == ["Widget", o[-1], 9, link_id]  # patched in memory
         assert db.qlist(f"SELECT qty FROM [{relname}] WHERE ID = ?", (link_id,)) == [[9]]
+
+    def test_regression_a_relation_field_goes_to_the_link_of_its_row(self, db):
+        """The `id` of a message is the number of the row on the page; it was taken for the ID of the link."""
+        orders = db.create_table("Orders", {"item": "TEXT"})
+        users = db.create_table("Users", {"name": "TEXT"})
+        relname, _ = orders.setup_junction("Users", {"qty": "INTEGER"})
+        orders.list.link = (None, ["qty"], relname)
+        ann, bob = (users.append_row([name])[-1] for name in ("Ann", "Bob"))
+        for item, who in ("apple", bob), ("pear", ann), ("plum", ann):
+            orders.add_link(orders.append_row([item])[-1], "Users", who, link_index_name=relname)
+
+        of_ann = orders.calc_linked_rows(relname, [ann], "Users", include_rels=True)
+        of_ann.update_cell(1, 2, 7, id=1)
+
+        assert [(row[0], row[2]) for row in of_ann] == [("pear", None), ("plum", 7)]
+        assert db.qlist(f"SELECT src_id, qty FROM [{relname}] ORDER BY ID") == [[1, None], [2, None], [3, 7]]
+        with pytest.raises(IndexError):                 # a row of the whole list has no such cell
+            orders.list.update_cell(0, 2, 7, id=1)
 
     def test_updating_the_implicit_id_cell_raises(self, db):
         """Documents existing behaviour rather than asserting it's ideal:

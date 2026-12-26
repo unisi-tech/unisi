@@ -34,16 +34,17 @@ class Dblist:
     Lazy paginated proxy-list backed by a Dbtable.
 
     Data is stored in *chunks* of `limit` rows keyed by their start offset
-    (delta_list).  When `cache` is supplied the object is a thin read-only
-    wrapper around that in-memory list and never contacts the database.
+    (delta_list).  When `cache` is supplied the object is a selection of the
+    rows (the found ones, those linked to a row of another table): it has them
+    all in memory, under numbers of its own, and what is changed through it is
+    changed in the table.
 
     Design invariant
     ────────────────
     All DB operations that require a primary key (delete_row, assign_row)
-    receive the actual DB row ID extracted from the last element of the row
-    array (row[-1]).  The list index (offset) is *never* passed to the DB
-    layer directly — doing so would silently corrupt data once gaps appear
-    in the ID sequence after deletions.
+    receive the actual DB row ID taken from the row itself (id_of).  The list
+    index (offset) is *never* passed to the DB layer directly — doing so would
+    silently corrupt data once gaps appear in the ID sequence after deletions.
 
     Changes vs. original
     ────────────────────
@@ -54,7 +55,7 @@ class Dblist:
         dbtable.delete_row(); the offset is never sent to the DB.
     4.  __setitem__ asserts that the caller is not silently replacing a row's
         ID, which would corrupt the DB.
-    5.  remove() correctly looks up the list index by matching row[-1].
+    5.  remove() correctly looks up the list index by the ID of the row.
     6.  extend() persists the updated length back through dbtable.length.
     7.  dbupdates uses deque(maxlen=DBUPDATES_MAXLEN) to prevent OOM growth.
     8.  cache-mode __setitem__ raises TypeError (read-only by contract).
@@ -177,6 +178,18 @@ class Dblist:
         """Evict all cached chunks whose start offset is >= *delta_start*."""
         self.delta_list = {k: v for k, v in self.delta_list.items() if k < delta_start}
 
+    def id_of(self, row):
+        """The DB ID of a row: it goes after the fields. Not always the last cell: a row of a selection may end with the
+        ID of its link (calc_linked_rows) or with the distance (search_within_radius)."""
+        return row[min(len(self.dbtable.table_fields), len(row) - 1)]
+
+    def place(self, row_id):
+        """Where the row with this ID is in the list, None if it is not there."""
+        if self.cache is not None:
+            return next((i for i, row in enumerate(self.cache) if self.id_of(row) == row_id), None)
+        index = self.dbtable.index_of_id(row_id)
+        return index if index < len(self) and self.id_of(self[index]) == row_id else None
+
     # ------------------------------------------------------------------ #
     #  Element access                                                      #
     # ------------------------------------------------------------------ #
@@ -235,14 +248,21 @@ class Dblist:
         """
         Delete by positive/negative integer or slice.
 
-        Critical fix: the DB receives the actual primary key extracted from
-        ``row[-1]``, never the list offset.  Using the offset would silently
+        Critical fix: the DB receives the actual primary key of the row
+        (id_of), never the list offset.  Using the offset would silently
         delete the wrong row once the ID sequence has gaps.
         """
         if isinstance(index, slice):
             # Reverse order keeps smaller indices stable during iteration.
             for i in sorted(range(*index.indices(len(self))), reverse=True):
                 del self[i]
+            return
+
+        if self.cache is not None:      # from the table by its place there, unless another user has deleted it already
+            place = self.dbtable.list.place(self.id_of(self.cache[index]))
+            if place is not None:
+                del self.dbtable.list[place]
+            del self.cache[index]
             return
 
         if index < 0:
@@ -252,7 +272,7 @@ class Dblist:
             raise IndexError(f"Dblist index {index} out of range")
 
         local_idx = index - delta_start
-        row_id = chunk[local_idx][-1]          # ← actual DB primary key
+        row_id = self.id_of(chunk[local_idx])  # ← actual DB primary key
         self.dbtable.delete_row(row_id)        # ← pass ID, not offset!
         # We already know exactly what changed (this one row), so resync
         # immediately: this lets the manual chunk surgery below keep using
@@ -292,14 +312,20 @@ class Dblist:
         """
         Update a single cell in the DB and the local cache.
         Returns the update dict, or None for cache-mode lists.
+        *id* comes with the message of the client, which puts the number of
+        the row there. Whose the cell is the row itself tells: a linked one
+        ends with the ID of its link.
         """
         in_node, field = self.index2node_relation(cell)
+        row = self[delta]
+        if cell >= len(row):
+            raise IndexError(f"Row {delta} has no cell {cell}: the fields of a link are in the linked rows only")
         if in_node:
             table_id = self.dbtable.id
-            row_id = self[delta][len(self.dbtable.table_fields)]
+            row_id = self.id_of(row)
         else:
             table_id = self.dbtable.list.link[2]
-            row_id = id
+            row_id = row[-1]
 
         self.dbtable.db.update_row(table_id, row_id, {field: value}, in_node)
 
@@ -414,18 +440,17 @@ class Dblist:
 
     def remove(self, value):
         """
-        Remove the first row whose DB ID matches ``value[-1]``.
+        Remove the first row with the DB ID of *value*.
 
         Fix vs. original: the original did ``del self[value[-1]]`` which
         treated the DB ID as a list offset, silently deleting the wrong row
         when IDs had gaps.
         """
-        target_id = value[-1]
-        for i, row in enumerate(self):
-            if row[-1] == target_id:
-                del self[i]
-                return
-        raise ValueError(f"Row with ID {target_id} not found in Dblist")
+        target_id = self.id_of(value)
+        index = self.place(target_id)
+        if index is None:
+            raise ValueError(f"Row with ID {target_id} not found in Dblist")
+        del self[index]
 
     def pop(self, index=-1):
         value = self[index]
