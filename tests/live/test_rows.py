@@ -91,8 +91,8 @@ async def test_a_session_that_has_gone_is_not_kept(run):
     import gc
     app = await run(PLAIN)
     a = await app.open()
-    assert len(app.table.list.units) == 1
-    screen = app.users[0].screen_module
+    screen, units = app.users[0].screen_module, app.table.list.units
+    assert {*units} == {screen.t, app.users[0].page.tables[screen.t]}
     screen.t.rows = app.table.search_rows("n2")
     assert screen.t in screen.t.rows.units
     del screen.t.rows[0]
@@ -312,6 +312,66 @@ async def test_a_row_is_named_once(run, event):
     app, a = await late(run)
     await a.say([10, 9, 3], event, rows=[11, None, 4])
     assert heard(app) == [(event, [9, 3])] and ("n11" in app.names()) and len(app.names()) == (22 if event == "delete" else 24)
+
+
+# ── a page has selected all the rows, and has read some of them ────────────────────────────────────────────────
+
+FORGETS = MANY.replace("lambda table, value: setattr(table, 'value', value)", "lambda table, value: None").replace("value=[]", "value=[3]")
+
+
+async def all_but(run, source, spare, *portions):
+    """the page has read the first portion and these ones, and has selected all the rows but this one of them"""
+    app = await run(source)
+    a = await app.open(whole=False)
+    for start in portions:
+        await a.say(start, "get")
+    await select(a, *range(25))
+    await select(a, *(number for number in range(25) if number != spare))
+    return app, a
+
+
+async def select(page, *numbers):
+    return await page.say([*numbers], rows=page.keys(*numbers))
+
+
+@pytest.mark.parametrize("source", [MANY, FORGETS], ids=["the handler keeps it", "it does not"])
+@pytest.mark.parametrize("theirs", [(), (5,), (15,), (22,), (20,), (0, 12, 24), (19, 21)])
+async def test_the_rows_that_a_page_has_not_read_are_deleted_and_no_others(run, source, theirs):
+    """It knows their numbers only, and another user has deleted some rows meanwhile: the row that it has left went, and one of these stayed."""
+    app, a = await all_but(run, source, 20, 20)
+    b = await app.open()
+    if theirs:
+        await b.delete(*theirs)
+    numbers = [number for number in range(25) if number != 20]
+    await a.delete(*numbers, rows=a.keys(*numbers))
+    left = [] if 20 in theirs else ["n20"]
+    assert app.names() == left and app.users[0].screen_module.t.value == []
+    for page in a, b:
+        await (await page.sync()).load()
+        assert page.shows == left
+
+
+async def test_one_row_that_a_page_has_not_read_is_deleted(run):
+    """The app has selected it."""
+    app = await run(PLAIN.replace("value=None", "value=17"))
+    a, b = await app.open(whole=False), await app.open()
+    await b.delete(3)
+    await a.delete(17, rows=[None])
+    assert "n17" not in app.names() and len(app.names()) == 23
+    await (await a.sync()).load()
+    assert a.shows == app.names()
+
+
+async def test_all_the_rows_are_selected_and_it_is_not_all_read_for_that(run):
+    app, a = await all_but(run, MANY, 20, 20)
+    table, reads, read = app.table, [], app.table.read_rows
+    await a.say([], rows=[])
+    table.list.past()
+    table.read_rows = lambda *args, **how: reads.append(how.get("skip")) or read(*args, **how)
+    await select(a, *range(25))
+    assert heard(app)[-1] == ("changed", [*range(25)]) and set(reads) <= {0, 20}
+    await a.sync()
+    assert a.value == [*range(25)]
 
 
 @pytest.mark.parametrize("rows", [[], [1, 2], 11, "k", {"a": 1}])

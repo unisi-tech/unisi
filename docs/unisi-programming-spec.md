@@ -575,7 +575,10 @@ Common table options:
 - `rows`
 - `type="table"` or `type="chart"`
 - `view="i-1,2"` for chart projection
-- `multimode=True` for multi-row select
+- `multimode=True` for multi-row select. The toolbar of the table has a button that switches between one row and several,
+  and **Select all**: it selects all the rows of the table, or, with a search, those that it shows, and `changed` gets the
+  list of their numbers (thousands, in a big table of a database: the rows do not have to be on the page for that). With
+  `multimode=False` one row at most is selected, and there are no such buttons
 - `max_column_length=40` (default `40`) — display-only: how many characters a column of longer texts shows at least
 - `linked=[row indexes]` — rows that a selection in another block refers to, marked and
   scrolled into view by the client without touching the selection (§11, "Cross-reference marks")

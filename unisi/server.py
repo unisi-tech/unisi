@@ -343,9 +343,13 @@ async def uploaded_file(request):
         return stored_file(path)
     raise web.HTTPNotFound()
 
+# of a page to the server. The longest one tells the numbers of the selected rows of a table, and a user selects them all with one button:
+# 12 bytes for each, so that is a table of some 5 000 000 rows (4 MB, as aiohttp has it, are 340 000 rows)
+MAX_MESSAGE = 64 * 1024 * 1024
+
 async def websocket_handler(request):
     refuse_foreign(request)
-    ws = web.WebSocketResponse()
+    ws = web.WebSocketResponse(max_msg_size=MAX_MESSAGE)
     await ws.prepare(request)    
     user, status = make_user(request)
     if not user:

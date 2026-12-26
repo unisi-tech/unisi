@@ -400,7 +400,7 @@ value = [0] means 0 row is selected in multiselect mode (in array). multimode is
 | tools  | default True, then  Table has toolbar with search field and icon action buttons. |
 | max_column_length | default 40. How many characters a column of longer texts shows at least: such a column takes the room of the table the others do not need and cuts its texts with `"..."` where it ends (a stretched table shows more), a hover pop-up reveals the full value; an array cell longer than this shows as `array[N]...`. Display-only — see `docs/unisi-programming-spec.md` §12 |
 | show   | default False, the table scrolls to (the first) selected row, if True and it is not visible |
-| multimode | default True, allows to select single or multi selection mode |
+| multimode | default True, allows to select single or multi selection mode, and all the rows at once (`Select all` in the toolbar) |
 | search | for a persistent (`id=`) table, the live text in its search field; default `''` |
 | filter | for a persistent (`id=`) table, restricts displayed rows — see [`docs/persistent_tables.md`](docs/persistent_tables.md) §6 |
 

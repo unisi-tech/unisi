@@ -60,11 +60,16 @@ import re
 import shutil
 import sqlite3
 import uuid
+from contextlib import contextmanager
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
 
 from .dbunits import Dblist, locked, rows_lock
+
+# The IDs of a statement, `ID IN {IDS}`: they come as one value, json.dumps of the list. As variables, one for each, there may be 32766 of
+# them at most, and a user selects all the rows of a table with one button
+IDS = "(SELECT value FROM json_each(?))"
 
 
 # ── type system ───────────────────────────────────────────────────────────────
@@ -547,6 +552,7 @@ class Database:
         self.tables: dict[str, "Dbtable"] = {}
         self.dbpath = dbpath
         self.message_logger = message_logger
+        self._together = 0      # statements wait for one commit (one_commit)
 
         os.makedirs(os.path.dirname(os.path.abspath(dbpath)), exist_ok=True)
 
@@ -589,7 +595,8 @@ class Database:
         try:
             cur = self._conn.cursor()
             cur.execute(query, params)
-            self._conn.commit()
+            if not self._together:
+                self._conn.commit()
             return cur
         except sqlite3.Error as e:
             if not ignore_exception:
@@ -602,12 +609,26 @@ class Database:
         try:
             cur = self._conn.cursor()
             cur.executemany(query, params_seq)
-            self._conn.commit()
+            if not self._together:
+                self._conn.commit()
             return cur
         except sqlite3.Error as e:
             if not ignore_exception:
                 self.message_logger(f"SQL Error (executemany): {e}\nQuery: {query}")
             return None
+
+    @contextmanager
+    def one_commit(self):
+        """The statements inside go to the disk together, at the end: a commit takes 5 - 10 ms, and there may be one for each of
+        thousands of rows. What one of them has done stays when another fails, as without it."""
+        with rows_lock:
+            self._together += 1
+            try:
+                yield
+            finally:
+                self._together -= 1
+                if not self._together:
+                    self._conn.commit()
 
     @staticmethod
     def delete(dir_path: str) -> None:
@@ -1464,7 +1485,7 @@ class Dbtable:
         """Delete the rows with these IDs: all of them, or none if the DB refuses (rows of another table refer to one)."""
         ids, length, places = list(ids), self.length, []
         if self.list.watched:
-            there = self.db.qlist(f"SELECT ID FROM [{self.id}] WHERE ID IN ({', '.join('?' for _ in ids)})", ids) or []
+            there = self.db.qlist(f"SELECT ID FROM [{self.id}] WHERE ID IN {IDS}", (json.dumps(ids),)) or []
             places = self.places_of(row_id for row_id, in there)
         done = self._delete_rows(ids)
         if self.length != length:
@@ -1473,9 +1494,8 @@ class Dbtable:
 
     def _delete_rows(self, ids: list) -> bool:
         """length/version are only updated when a row was *actually* removed (cursor.rowcount)."""
-        ph  = ", ".join("?" for _ in ids)
         result = self.db.execute(
-            f"DELETE FROM [{self.id}] WHERE ID IN ({ph})", ids
+            f"DELETE FROM [{self.id}] WHERE ID IN {IDS}", (json.dumps(ids),)
         )
         if result is not None:
             self.length -= result.rowcount
@@ -1679,16 +1699,13 @@ class Dbtable:
         When *search* is non-empty, only rows whose searchable columns
         contain the search string (case-insensitive substring) are included.
         """
-        ids = list(link_ids)
-        ph  = ", ".join("?" for _ in ids)
-
         search_where, search_params = self._build_search_where(search)
         extra_where = f" AND {search_where}" if search_where else ""
 
         cur = self.db.execute(
             f"SELECT {self._select_cols()} FROM [{self.id}] "
-            f"WHERE [{self.LINK_ID}] IN ({ph}){extra_where} ORDER BY ID",
-            ids + search_params,
+            f"WHERE [{self.LINK_ID}] IN {IDS}{extra_where} ORDER BY ID",
+            [json.dumps(list(link_ids)), *search_params],
         )
         lst = [self._row_to_list(r) for r in cur.fetchall()] if cur else []
         return Dblist(self, cache=lst)
@@ -1744,12 +1761,18 @@ class Dbtable:
         tnode_id: int,
         link_index_name: str = None,
     ) -> list:
-        return [
-            self.add_link(
-                sid, link_table, tnode_id, link_index_name=link_index_name
-            )
-            for sid in snode_ids
-        ]
+        with self.db.one_commit():
+            return [
+                self.add_link(
+                    sid, link_table, tnode_id, link_index_name=link_index_name
+                )
+                for sid in snode_ids
+            ]
+
+    def linked_ids(self, index_name: str, source_ids: list, link_node_id: int) -> set:
+        """Which of the rows with the IDs *source_ids* are linked to the row *link_node_id* of the other table."""
+        return {row_id for row_id, in self.db.qlist(f"SELECT src_id FROM [{index_name}] WHERE src_id IN {IDS} AND tgt_id = ?",
+            (json.dumps(source_ids), link_node_id)) or []}
 
     def delete_link(
         self, link_table_id: str, link_id: int, index_name: str = None
@@ -1779,17 +1802,13 @@ class Dbtable:
                 # would previously raise TypeError when those were also
                 # unset, since link_ids=[] is falsy just like link_ids=None).
                 return True
-            ph  = ", ".join("?" for _ in ids)
             result = self.db.execute(
-                f"DELETE FROM [{index_name}] WHERE ID IN ({ph})", ids
+                f"DELETE FROM [{index_name}] WHERE ID IN {IDS}", (json.dumps(ids),)
             )
         else:
-            if not isinstance(source_ids, list):
-                source_ids = list(source_ids)
-            ph = ", ".join("?" for _ in source_ids)
             result = self.db.execute(
-                f"DELETE FROM [{index_name}] WHERE src_id IN ({ph}) AND tgt_id = ?",
-                source_ids + [link_node_id],
+                f"DELETE FROM [{index_name}] WHERE src_id IN {IDS} AND tgt_id = ?",
+                (json.dumps(list(source_ids)), link_node_id),
             )
         return result is not None
 
@@ -1813,9 +1832,6 @@ class Dbtable:
         [<node fields...>, <node ID>, <qty>, <junction row ID>].
         src_id/tgt_id are omitted since callers already know both ends.
         """
-        ids = list(link_ids)
-        ph  = ", ".join("?" for _ in ids)
-
         # Junction columns in schema order: src_id, tgt_id, <payload...>, ID.
         # Fetched *before* rel_cols so a missing/renamed junction table is
         # reported the same way for every row rather than only once fetchall
@@ -1833,10 +1849,10 @@ class Dbtable:
             f"FROM [{self.id}] a "
             f"JOIN [{index_name}] r ON r.src_id = a.[ID] "
             f"JOIN [{target_table}] b ON r.tgt_id = b.[ID] "
-            f"WHERE b.[ID] IN ({ph}){extra_where} "
+            f"WHERE b.[ID] IN {IDS}{extra_where} "
             f"ORDER BY a.[ID] ASC"
         )
-        cur = self.db.execute(query, ids + search_params)
+        cur = self.db.execute(query, [json.dumps(list(link_ids)), *search_params])
         rows = cur.fetchall() if cur else []
 
         if include_rels and junction_fields:

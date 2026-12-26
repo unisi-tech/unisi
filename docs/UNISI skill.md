@@ -271,7 +271,8 @@ column gets a number for `12`, a text for `007` — `unisi-programming-spec.md` 
 `value` is the current selection, not a row count or a flag:
 - `None` — nothing selected
 - `int` — index of the selected row (0-based), when `multimode=False`
-- `list[int]` — indices of selected rows, when multi-select is active
+- `list[int]` — indices of selected rows, when multi-select is active (all the
+  rows of the table after `Select all` in its toolbar)
 
 ```python
 def on_row_selected(table, value):

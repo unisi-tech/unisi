@@ -875,6 +875,13 @@ class TestRowCRUD:
         assert result is True
         assert table.length == 1  # only Alice's row actually matched
 
+    def test_delete_rows_takes_any_number_of_ids(self, db, table):
+        """They were variables of the statement, and it has 32766 of them at most (250000 where the system has built SQLite so)."""
+        table.append_rows([["Alice", 30], ["Bob", 25]])
+        table.append_row({"name": "Carol", "age": 40, "ID": 400_000})
+        assert table.delete_rows(range(1, 300_001)) is True
+        assert table.read_rows() == [["Carol", 40, 400_000]] and table.length == 1
+
     def test_clear_empties_table_and_resets_length(self, db, table):
         table.append_row(["Alice", 30])
         table.append_row(["Bob", 25])

@@ -275,7 +275,7 @@ user = dbtable.update(42, {'age': 31})
 # Delete one row by its list index
 del users.rows[0]
 
-# Delete multiple rows
+# Delete multiple rows, at once: all of them, or none if the DB refuses (ValueError)
 del users.rows[[0, 2, 5]]
 
 # Low-level — delete by DB ID
@@ -386,8 +386,9 @@ def night_job():                    # in a thread
   nobody knows of. Call `dbtable.init_list()` after it: the rows are read again,
   and the pages get them.
 - What the database refuses is an error and changes nothing: `ValueError` for a
-  row that is not deleted, since rows of another table refer to it, or for a
-  value that a constraint does not let in; `append` gives `None`.
+  row that is not deleted, since rows of another table refer to it (when several
+  are deleted together, none of them is), or for a value that a constraint does
+  not let in; `append` gives `None`.
 
 ---
 
@@ -433,7 +434,9 @@ orders = Table('Orders',
 
 - Select a row in `Customers` — `Orders` automatically filters to rows linked to that customer.
 - **`filter = True` (default):** Orders shows only rows with a matching `link_id`.
-- **`filter = False`:** Orders shows all rows; matching ones are highlighted via `value`.
+- **`filter = False`:** Orders shows all rows (with a search, those that it has found); matching ones are highlighted via `value`. In edit mode a row that is
+  selected is linked to the customer, and one that is deselected is unlinked: **Select all** in the toolbar of Orders
+  links all the rows that it shows, **Deselect all** unlinks them.
 
 ### 4.4 Adding a linked row from the UI
 
@@ -556,10 +559,12 @@ Click **append** in Products while a tag is selected. UNISI:
 
 **`filter = False` — checkbox selection**
 
-Select/deselect rows in Products while a tag is selected. UNISI:
+Select/deselect rows in Products in edit mode while a tag is selected. UNISI:
 
 - Inserts junction records for newly selected rows (`dbtable.add_links(...)`).
 - Deletes junction records for deselected rows (`dbtable.delete_links(...)`).
+
+**Select all** and **Deselect all** in the toolbar of Products do it for all the rows that it shows.
 
 ### 5.6 Programmatic usage
 
@@ -932,6 +937,7 @@ Each change is on the pages that show the rows at once ([§3.8](#38-what-the-oth
 | `dbt.add_links(link_table, snode_ids, tnode_id)` | Insert multiple records (one `tgt` → many `src`). |
 | `dbt.delete_link(link_table_id, link_id)` | Delete a junction record by its own ID. |
 | `dbt.delete_links(link_table_id, link_node_id, source_ids, link_ids)` | Delete junction records matching a condition. |
+| `dbt.linked_ids(index_name, source_ids, link_node_id)` | The IDs of those of these rows that are linked to that one. |
 | `dbt.calc_linked_rows(index_name, link_ids, target_table, include_rels, search)` | `JOIN` query through the junction table. Returns a `Dblist`. |
 
 ---

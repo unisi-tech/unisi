@@ -853,6 +853,12 @@ class TestDeletePandaRow:
         with pytest.raises(ValueError):
             t.delete(t, 99)
 
+    def test_several_rows_go_all_or_none(self):
+        t = Table('t', panda=make_df())
+        with pytest.raises(ValueError):
+            t.delete(t, [2, 99, 0])
+        assert list(t.panda['name']) == [row[0] for row in t.rows] == ['Alice', 'Bob', 'Carol']
+
     def test_regression_append_after_delete_does_not_corrupt_existing_row(self):
         """Regression: deleting a row used to leave the DataFrame's index
         non-contiguous (reset_index was commented out); the next append

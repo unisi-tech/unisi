@@ -742,7 +742,7 @@ class User(ModulesMixin, UserPersistMixin):
         if elem.type != 'command' and event not in ('complete', 'get'):
             self.touched_units.add(elem)
         with rows_lock:
-            value, there = present_value(elem, message)
+            value, there = present_value(elem, message, self.page and self.page.selected(elem))
             if self.page:
                 self.page.asked(elem, message, value)
         if not there and event != 'changed':    # others have deleted its rows already

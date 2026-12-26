@@ -148,8 +148,8 @@ class Page:
         return await self.say(None, path=[button, *self.path[1:]])
 
     def keys(self, *numbers):
-        """`rows` of a message about these rows"""
-        return [self.rows[number][-1] for number in numbers]
+        """`rows` of a message about these rows, null for one that has not been read"""
+        return [self.rows[number] and self.rows[number][-1] for number in numbers]
 
     def taken(self, *numbers):
         """the page takes the rows away -> the value of the message"""

@@ -4,9 +4,9 @@ of the tables that it shows, for one."""
 import asyncio, concurrent.futures, traceback
 from collections import deque
 from copy import copy
-from .common import Message, ReceivedMessage
+from .common import Message
 from .dbunits import Dblist, rows_lock
-from .tables import get_chunk, present_value
+from .tables import Table, get_chunk
 from .tojson import toJson
 from .utils import iter_layout_units
 
@@ -40,24 +40,31 @@ class Shown:
     (Dblist.tell) -- *key* is the last cell of the row, *cell* the one that has changed -- and they go to the page in that order.
     Only what the page has done itself does not: it shows that before it asks the server to do the same."""
 
+    move_selected = Table.move_selected     # `value`: the rows that the page has selected, by the numbers they have now (Dblist.move)
+
     def __init__(self, page, unit):
         self.page, self.unit, self.rows = page, unit, unit.rows
         self.append = None      # the message of the page that asks for a new row, while the server is at it
-        self.chosen = None      # ... and it has selected rows: (what gives the numbers they have by then, what the page takes them for)
+        self.chosen = None      # ... and it has selected rows: whose `value` the page is told of after the answer
         self.later = []         # what is told after the answer to a message of the page
         self.renew()
 
     def renew(self):
         """The table goes to the page as it is now: all that has been changed is there."""
-        self.rows.viewers.discard(self)
-        self.rows = self.unit.rows
+        self.leave()
+        self.rows, self.value = self.unit.rows, copy(self.unit.value)
         self.rows.viewers.add(self)
+        self.rows.units.add(self)
         self.news = []
         self.lost = False       # the page has other rows than there were before the change that is told: its number means nothing
         self.gone = set()       # the keys of the rows that the page has taken away, and the list has them still
         self.typed = {}         # (key, cell) -> what the page has put there, and the server has not yet
         self.kept = {}          # ... and the server has
         self.later = [WHOLE] if self.waits else []      # the page has the new row now, and adds it once more when the answer comes
+
+    def leave(self):
+        self.rows.viewers.discard(self)
+        self.rows.units.discard(self)
 
     @property
     def waits(self):
@@ -74,12 +81,14 @@ class Shown:
         match message.event:
             case 'append':
                 self.append = message
-            case 'changed' if message.rows is not None:
-                numbers = value if isinstance(value, list) else [] if value is None else [value]
-                now = ReceivedMessage({**vars(message), 'value': value, 'rows': keys(*numbers)})
-                # (it may not know them: others change the rows meanwhile, and the table that it has got may be without some)
-                self.chosen = lambda: present_value(self.unit, now)[0], ...
+            case 'changed':
+                self.value = copy(value)
+                if message.rows is not None:    # (it may not know where they are: others change the rows meanwhile, and the table that
+                    self.chosen = self          # it has got may be without some)
             case 'delete':
+                self.value = [] if isinstance(value, list) else None
+                if None in (message.rows or ()):        # it has not read all of them, and guesses what is left: it gets the table
+                    self.later = [WHOLE]
                 self.gone.update(keys(*value) if isinstance(value, list) else keys(value))
                 # (others have deleted some of its rows before, and what is told of that has not gone yet)
                 self.gone.update(key for change, key in self.news + self.later
@@ -139,10 +148,9 @@ class Shown:
         if self.gone:               # they are not deleted: the page has to show them
             self.later = [WHOLE]
         self.news += self.later
-        if self.chosen:
-            numbers, known = self.chosen
-            if (value := numbers()) != known:
-                self.news.append((dict(type='action', update='value', value=value), None))
+        if self.chosen is self or self.chosen and self.chosen.value != self.value:
+            self.value = copy(self.chosen.value)
+            self.news.append((dict(type='action', update='value', value=self.value), None))
         self.append, self.chosen, self.later = None, None, []
         self.gone, self.typed, self.kept = set(), {}, {}
 
@@ -244,19 +252,24 @@ class Page:
             elif shown:
                 shown.renew()
                 if shown.chosen:            # what is selected the page takes from there
-                    shown.chosen = lambda unit=unit: unit.value, copy(unit.value)
+                    shown.chosen = unit
             else:
                 self.tables[unit] = Shown(self, unit)
 
     def forget(self, *tables):
         for shown in tables:
-            shown.rows.viewers.discard(shown)
+            shown.leave()
             del self.tables[shown.unit]
 
     def close(self):
         with rows_lock:
             self.closed = True
             self.forget(*self.tables.values())
+
+    def selected(self, unit):
+        """The rows of the table that the page has selected, by the numbers they have now; None as well if it does not show it."""
+        shown = self.tables.get(unit)
+        return shown.value if shown and shown.rows is unit.rows else None
 
     def asked(self, unit, message, value):
         """The page asks the server to do to the table what it has done itself."""

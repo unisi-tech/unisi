@@ -348,6 +348,41 @@ class TestDelItem:
         del found[(0, 1)]
         assert [r[0] for r in found] == [r[0] for r in table.read_rows()] == ["n4", "n6"]
 
+    def test_regression_who_goes_through_the_rows_does_not_wait_for_the_square_of_their_number(self, db, monkeypatch):
+        """Each portion was read with an OFFSET, which SQLite counts row by row: to go through 400 000 rows took 8 s."""
+        table = db.create_table("Portions", {"name": "TEXT"}, limit=5)
+        table.append_rows([[f"n{i}"] for i in range(50)])
+        table.init_list()
+        read, asked = table.read_rows, []
+        monkeypatch.setattr(table, "read_rows", lambda **how: asked.append(how) or read(**how))
+        assert [row[0] for row in table.list] == [f"n{i}" for i in range(50)]
+        assert len(asked) > 5 and not any(how.get("skip") for how in asked)
+
+    @pytest.mark.parametrize("rows_of", [lambda table: table.list, lambda table: table.search_rows("n")], ids=["all", "found"])
+    def test_several_rows_go_in_one_statement(self, db, table, rows_of, monkeypatch):
+        """One after another took 5 - 10 ms each, the time of a commit: all the pages waited for 5000 selected rows half a minute."""
+        table.list.extend([[f"n{i}", i] for i in range(20)])
+        rows, asked, execute = rows_of(table), [], db.execute
+        monkeypatch.setattr(db, "execute", lambda query, *more, **how: asked.append(query) or execute(query, *more, **how))
+        del rows[1:]
+        assert sum(query.startswith("DELETE") for query in asked) == 1 and len(asked) < 5
+        assert [r[0] for r in rows] == [r[0] for r in table.read_rows()] == ["n0"]
+
+    @pytest.mark.parametrize("rows_of", [lambda table: table.list, lambda table: table.search_rows("n")], ids=["all", "found"])
+    def test_several_rows_go_all_or_none(self, db, table, rows_of):
+        table.list.extend([[f"n{i}", i] for i in range(20)])
+        goods = db.create_table("Goods", {"name": "TEXT"})
+        goods.setup_fk("T")
+        goods.list.append(["apple", 6])                 # it refers to n5
+        rows = rows_of(table)
+        whole, here = Viewer(table.list), Viewer(rows)
+        with pytest.raises(ValueError, match="has not deleted"):
+            del rows[2:9]
+        assert whole.told == here.told == [] and len(rows) == len(table.read_rows()) == 20
+        del rows[6:9]
+        assert [r[0] for r in rows] == [r[0] for r in table.read_rows()] == [f"n{i}" for i in range(20) if i not in (6, 7, 8)]
+        assert whole.told == [("delete", i, i + 1, None) for i in (8, 7, 6)]
+
     def test_borrows_from_next_chunk_when_a_full_chunk_shrinks(self, db):
         """
         When a chunk that was exactly at `limit` loses one row, __delitem__
@@ -1072,6 +1107,20 @@ class TestTellOfDbtable:
         assert (one.value, some.value, none.value, elsewhere.value) == (1, [1, 21], None, 2)
         table.delete_row(4)
         assert (one.value, some.value) == (None, [20])
+
+    @pytest.mark.parametrize("gone", [[0], [23], [5, 6, 7], [0, 3, 4, 20, 23], [*range(24)], [*range(1, 24)]])
+    def test_what_is_selected_when_several_rows_go(self, table, gone):
+        """The same rows are, wherever they are now."""
+        def ids(value):
+            return [row[-1] for row in map(table.list.row, value)]
+        every, some = Selected(table.list, [*range(24)]), Selected(table.list, [22, 3, 0, 8])
+        ones = [Selected(table.list, number) for number in range(24)]
+        left = {row_id for number, row_id in enumerate(ids(range(24))) if number not in gone}
+        was = [ids(every.value), ids(some.value), ids(range(24))]
+        del table.list[gone]
+        assert [ids(every.value), ids(some.value)] == [[row_id for row_id in its if row_id in left] for its in was[:2]]
+        assert [one.value if one.value is None else ids([one.value])[0] for one in ones] == [
+            row_id if row_id in left else None for row_id in was[2]]
 
     @pytest.mark.parametrize("how", ["append_row", "list"])
     def test_a_row_that_is_put_back(self, table, viewer, how):

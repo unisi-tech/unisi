@@ -4,6 +4,7 @@ from .common import *
 from .dbunits import Dblist, rows_lock
 from .llmrag import get_property
 import asyncio, dataclasses, numbers, re, types, typing
+from bisect import bisect_left
 from collections import OrderedDict
 
 relation_mark = 'Ⓡ'
@@ -241,9 +242,10 @@ def accept_cell_value(table, dval: dict):
         return
     set_cell(table.rows[dval['delta']], dval['cell'], _cell_value(table, dval))
             
-def present_value(table, message):
+def present_value(table, message, selected=None):
     """The value of a message about rows that tells them by their last cells as well (`rows`, docs/protocol.md 4.1), with the numbers
-    they have now: others may have deleted some above them since. Those that are gone drop out -> the value, is any of them there?"""
+    they have now: others may have deleted some above them since. Those that are gone drop out -> the value, is any of them there?
+    *selected*: the rows that the page has selected, by the numbers of now."""
     value, event, keys = message.value, message.event, message.rows
     if keys is None or not isinstance(getattr(table, 'rows', None), Dblist):
         return value, True
@@ -259,6 +261,9 @@ def present_value(table, message):
     if not isinstance(keys, list) or len(keys) != len(numbers):
         raise ValueError(f"`rows` has to be a list of the last cells of the rows {numbers}")
     places = [table.rows.place(last=key, near=number) for key, number in zip(keys, numbers)]
+    if event == 'delete' and None in keys and selected not in (None, []):
+        # the page has not read some of them, and the number of one may be that of a row that it leaves by now. It deletes what it has selected
+        places = [*(selected if isinstance(selected, list) else [selected]), *(place for place, key in zip(places, keys) if key is not None)]
     # (each once: a row that the page knows only by its number may be one of the others by now)
     places = list(dict.fromkeys(place for place in places if place is not None))
     place = places[0] if places else None
@@ -281,9 +286,13 @@ def delete_table_row(table, value):
             if not isinstance(value, list):                                
                 value = [value]
             if rel_name is None:
-                # many-to-one: clear link_id on the row
-                for index in value:
-                    set_link(table.rows, index, None)
+                # many-to-one: clear link_id on the row (by its ID: the linked rows are read again)
+                dbtable = table.rows.dbtable
+                ids = [table.rows.id_of(table.rows.row(index)) for index in value]
+                with dbtable.db.one_commit():
+                    for row_id in ids:
+                        if not dbtable.clear_fk(row_id):
+                            raise ValueError(f"The database has not taken the link away from the row with ID {row_id}")
                 table.__link_table_selection_changed__(link_table, link_table.value)
             else:
                 # many-to-many: delete junction rows
@@ -293,8 +302,11 @@ def delete_table_row(table, value):
             return table
         elif isinstance(value, list):                    
             value.sort(reverse = True)
-            for v in value:            
-                del table.rows[v]
+            if isinstance(table.rows, Dblist):
+                del table.rows[value]
+            else:
+                for v in value:
+                    del table.rows[v]
             table.value = []
         else:            
             del table.rows[value]  
@@ -403,20 +415,16 @@ class Table(Unit):
                         link_rows.link = link
                         self.rows = link_rows
                     else: 
-                        # link_rows[i][-1] is each linked row's DB *id*
-                        # (calc_linked_rows/calc_linked_rows_fk both append
-                        # it last) - but self.value indexes by *position* in
-                        # the unfiltered list assigned below (matching
-                        # Dblist/iiid elsewhere), and id == position only for
-                        # a table that's never had a row deleted. Translate
-                        # through index_of_id rather than assuming the two
-                        # coincide.
-                        dbtable = self.rows.dbtable
-                        self.value = [dbtable.index_of_id(link_rows[i][-1]) for i in range(len(link_rows))]
+                        # The linked rows are told by their IDs, which are the last cells, and self.value is the numbers of the
+                        # rows in the list that is shown: all of them, or those that a search has found
+                        dbtable, ids = self.rows.dbtable, {row[-1] for row in link_rows}
                         if self.search:
-                            self.rows = self.rows.dbtable.search_rows(self.search)
-                        elif self.rows.cache is not None:
-                            self.rows = self.rows.dbtable.list
+                            self.rows = dbtable.search_rows(self.search)
+                            self.value = [number for number, row in enumerate(self.rows) if row[-1] in ids]
+                        else:
+                            if self.rows.cache is not None:
+                                self.rows = dbtable.list
+                            self.value = [number for number, _ in dbtable.places_of(ids)]
                     if not init:
                         master_table.accept(val)              
                         return self     
@@ -440,10 +448,11 @@ class Table(Unit):
                                     master_id = link_table.rows[link_table.value][-1]
                                     actual = set(new_value if isinstance(new_value, list) else [] if new_value is None else [new_value])
                                     old = set(self.value if isinstance(self.value, list) else ([] if self.value is None else [self.value]))
-                                    for idx in actual - old:
-                                        set_link(self.rows, idx, master_id)
-                                    for idx in old - actual:
-                                        set_link(self.rows, idx, None)
+                                    with self.rows.dbtable.db.one_commit():
+                                        for idx in actual - old:
+                                            set_link(self.rows, idx, master_id)
+                                        for idx in old - actual:
+                                            set_link(self.rows, idx, None)
                                 else:
                                     actual = set(new_value if isinstance(new_value, list) else [] if new_value is None else [new_value])
                                     old = set(self.value if isinstance(self.value, list) else ([] if self.value is None else [self.value]))                        
@@ -454,15 +463,18 @@ class Table(Unit):
                                         self.rows.dbtable.delete_links(link_table.id, master_id, deselected_ids, index_name=rel_name)
                                     selected = actual - old
                                     if selected:
-                                        selected_ids = [self.rows[idx][-1] for idx in selected]
-                                        self.rows.dbtable.add_links(link_table.id, selected_ids, master_id, link_index_name=rel_name)
+                                        # (another user may have linked some of them since)
+                                        dbtable, ids = self.rows.dbtable, [self.rows[idx][-1] for idx in selected]
+                                        there = dbtable.linked_ids(rel_name, ids, master_id)
+                                        dbtable.add_links(link_table.id, [row_id for row_id in ids if row_id not in there], master_id,
+                                            link_index_name=rel_name)
                             else:
                                 return Warning('The linked table is not in edit mode', self)
                     return self.accept(new_value)    
             @Unishare.handle(self,'search')
             def search_changed(table, value):
                 table.search = value
-                if has_link:
+                if has_link:        # (what is selected then are the linked rows)
                     link_table_selection_changed(link_table, link_table.value, True)
                 else:
                     dbtable = table.rows.dbtable
@@ -471,7 +483,7 @@ class Table(Unit):
                     else:
                         dbtable.read_again()
                         table.rows = dbtable.list
-                table.clean_selection()
+                    table.clean_selection()
                 return table
             self.calc_headers()                                
                     
@@ -490,17 +502,23 @@ class Table(Unit):
                     value.units.add(self)
 
     def move_selected(self, index = None, by = -1):
-        """The row *index* is deleted, or a new one is there now (by = 1), or there are none any more (no index): the other
-        selected rows are still the ones that were selected."""
-        def left(number):
-            return type(number) is not int or index is not None and (by > 0 or number != index)
+        """The row *index* is deleted (or several, a list of their numbers in order), or a new one is there now (by = 1), or there are
+        none any more (no index): the other selected rows are still the ones that were selected."""
+        gone = index if isinstance(index, list) else [index]
         def moved(number):
-            return number + by if type(number) is int and number >= index else number
+            if type(number) is not int:
+                return number
+            if index is None:
+                return None
+            if by > 0:
+                return number + by if number >= index else number
+            before = bisect_left(gone, number)
+            return None if before < len(gone) and gone[before] == number else number - before
         value = self.value
         if isinstance(value, list | tuple):
-            value = [moved(number) for number in value if left(number)]
+            value = [number for number in map(moved, value) if number is not None]
         else:
-            value = moved(value) if left(value) else None
+            value = moved(value)
         if value != self.value:
             self.value = value
 
@@ -625,18 +643,10 @@ class Table(Unit):
         
 def delete_panda_row(table, value):    
     pt = table.panda
-    def delete_in_panda(row_index):
-        if row_index < 0 or row_index >= len(pt):
-            raise ValueError("Row number is out of range")
-        pt.drop(index = row_index,  inplace=True)
-
-    if isinstance(value, list | tuple):                    
-        value.sort(reverse=True)
-        for row_index in value:            
-            delete_in_panda(row_index)        
-    else:            
-        delete_in_panda(value)        
-    
+    numbers = value if isinstance(value, list) else [value]
+    if any(not 0 <= number < len(pt) for number in numbers):
+        raise ValueError("Row number is out of range")
+    pt.drop(index = numbers, inplace=True)      # (at once: each time it is copied whole)
     pt.reset_index(drop=True, inplace=True)
     delete_table_row(table, value)    
 
