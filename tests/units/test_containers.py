@@ -61,6 +61,7 @@ from types import SimpleNamespace
 import pytest
 
 from unisi.common import Unishare, TypeMessage, delete_unit
+from unisi.users import User
 from unisi.containers import Block, ParamBlock, Dialog, Screen
 from unisi.units import Unit, Edit, Button, Switch, Range, Select, Tree, ContentScaler, ChangedProxy
 from unisi.tables import Table
@@ -721,8 +722,9 @@ class TestDialog:
         sent = []
 
         class FakeUser:
-            active_dialog = 'was-open'
+            active_dialog, session_dialog = dlg, [dlg]
             reflections = None                  # not a shared session
+            close_dialog = User.close_dialog
 
             async def send(self, message, persist=True):
                 sent.append((message, persist))
@@ -732,7 +734,7 @@ class TestDialog:
 
         result = await dlg.dialog_command_handler(dlg.value[0], 'ignored')
 
-        assert user.active_dialog is None
+        assert user.active_dialog is None and user.session_dialog == []
         assert len(sent) == 1
         message, persist = sent[0]
         assert message.type == 'action'

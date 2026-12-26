@@ -175,6 +175,20 @@ async def test_a_saved_session_is_resumed_for_the_agent_and_a_page_takes_it_over
     assert page_user.screen_module.note.value == "без страницы"
 
 
+async def test_a_page_that_comes_shows_the_dialog_the_agent_has_opened(rpc, client, session_id):
+    from unisi.sessions import open_session
+
+    first = open_session(session_id)
+    first.set_key("k", 1)
+    await first.delete()
+    await call(rpc, session_id, "ui_push", button="Ask")
+    async with client.ws_connect(f"/ws?session={session_id}") as page:
+        assert [(await page.receive_json(timeout=5))["type"] for _ in range(2)] == ["screen", "dialog"]
+        await page.send_json({"path": ["Yes", "Sure?"], "event": "changed", "value": None})
+        await receive_until(page, has_update("Log", "Yes\n"))
+        assert "No dialog" in text(await call(rpc, session_id, "ui_dialog", command="Yes"))
+
+
 # ── a dialog over a page's own message (users.result4message) ────────────────────────────────────────────────────
 
 async def test_a_dialog_of_background_work_opens_in_every_view_and_any_of_them_answers_it(live):

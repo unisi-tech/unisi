@@ -6,7 +6,10 @@ after a click in the first one.
 An answer is the page's own: when another page opened a screen, the first one got its whole screen instead of the next answer,
 and an answer to a query of one page (`get`, `complete`, `append`) went to the others, which showed an error -- with a table of
 the database on the screen two pages asked each other for its rows without end.
+A dialog of background work is the session's: a page that comes while it is open shows it too.
 """
+import asyncio
+
 import pytest
 import pytest_asyncio
 
@@ -35,6 +38,14 @@ class Page:
             if message and message["type"] == type and (value is None or message["value"] == value):
                 return message
 
+    async def leave(self):
+        await self.ws.close()
+        for _ in range(500):
+            if getattr(self.view, "gone", False):
+                return
+            await asyncio.sleep(0.01)
+        raise AssertionError("the server did not see the page go")
+
 
 @pytest_asyncio.fixture
 async def open_pages(app_client, monkeypatch):
@@ -42,13 +53,15 @@ async def open_pages(app_client, monkeypatch):
     opened = []
 
     async def pages(*screens):
+        came = []
         for screen in screens:
             ws = await app_client.ws_connect(f"/ws?session=dialogs&screen={screen}")
             opened.append(ws)
             await ws.receive_json(timeout=5)
             monkeypatch.setattr(server_mod.config, "share", True)       # the first page makes the session, the others join it
-        root = Unishare.sessions["dialogs"]
-        return [Page(ws, view) for ws, view in zip(opened, root.reflections or [root])]
+            root = Unishare.sessions["dialogs"]
+            came.append(Page(ws, (root.reflections or [root])[-1]))
+        return came
 
     yield pages
     for ws in opened:
@@ -282,3 +295,86 @@ async def test_a_menu_is_a_change_of_the_screen_only_if_it_differs(open_pages):
     finally:
         user.screen_registry[0].icon = icon
         user.changed_units.clear()
+
+
+# ── a page that comes while a dialog is open ─────────────────────────────────────────────────────────────────────
+
+async def works(page):
+    """background work goes on in the session: it lives without a page"""
+    await page.view.progress("Working", commands=["Stop"], on_command=lambda *_: None)
+
+
+async def types(page, count):
+    return [(await page.ws.receive_json(timeout=5))["type"] for _ in range(count)]
+
+
+@pytest.mark.parametrize("comes", ["one more", "after F5", "after F5, the dialog opened without a page"])
+async def test_a_page_that_comes_shows_the_dialog_of_background_work(open_pages, dialog, answers, comes):
+    # the work waited for the answer to a dialog that no page showed
+    first, = await open_pages("Home")
+    await works(first)
+    if comes == "one more":
+        await first.view.dialog(dialog)
+    elif comes == "after F5":
+        await first.view.dialog(dialog)
+        await first.leave()
+    else:
+        await first.leave()
+        await first.view.dialog(dialog)
+    page, = await open_pages("Other")
+    assert await types(page, 2) == ["progress", "dialog"]
+    await page.say(*ENTER)
+    assert (await page.until("info"))["value"] == "answered Ok"
+    if comes == "one more":
+        assert (await first.until("action"))["value"] == "close"
+    late, = await open_pages("Home")                            # it is answered: not for the one that comes now
+    await late.say(*ENTER)
+    assert await types(late, 2) == ["progress", "error"]
+    assert answers == ["Ok"]
+
+
+@pytest.mark.parametrize("opener", ["work", "handler"])
+async def test_a_dialog_answered_after_the_first_page_has_gone_is_not_open_again(open_pages, dialog, answers, opener):
+    first, second = await open_pages("Home", "Home")
+    await works(first)
+    await (first.view.dialog(dialog) if opener == "work" else opens(first, dialog))
+    await second.until("dialog")
+    await first.leave()
+    await second.say(*ENTER)
+    await second.until("info")
+    await second.leave()
+    page, = await open_pages("Home")                            # it takes over the user of the first page
+    assert page.view is first.view
+    await page.say(*ENTER)
+    assert await types(page, 2) == ["progress", "error"]
+    assert answers == ["Ok"]
+
+
+async def test_a_dialog_of_background_work_opened_when_the_first_page_has_gone(open_pages, dialog, answers):
+    first, second = await open_pages("Home", "Home")
+    await works(first)
+    await first.leave()
+    await second.view.dialog(dialog)
+    await second.leave()
+    page, = await open_pages("Home")
+    assert await types(page, 2) == ["progress", "dialog"]
+    await page.say(*CLICK)
+    await page.until("info")
+    assert answers == ["Ok"]
+
+
+@pytest.mark.parametrize("left", [1, 2], ids=["one page", "two pages"])
+async def test_a_page_that_comes_back_has_the_dialog_of_a_handler(open_pages, dialog, answers, left):
+    # a page that connects again without a reload has the dialog on its screen, and answers it
+    pages = await open_pages(*["Home"] * left)
+    await works(pages[0])
+    if left == 2:
+        await pages.pop(0).leave()
+    await opens(pages[0], dialog)
+    await pages[0].until("dialog")
+    await pages[0].leave()
+    page, = await open_pages("Home")
+    assert await types(page, 2) == ["progress", "dialog"]
+    await page.say(*CLICK)
+    await page.until("info")
+    assert answers == ["Ok"]

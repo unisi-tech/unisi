@@ -206,11 +206,8 @@ async def deliver(user, result = None) -> list:
         await user.send(None)
         await user.share_units(units)
     if result is not None:                      # after the units: the client shows a dialog without applying updates
-        views = user.reflections or [user]
-        if isinstance(result, Dialog):
-            for v in views:
-                v.active_dialog = result            # open in each: a person answers it in any of them (User.dialog)
-        for v in views:
+        # a dialog is open in each view: a person answers it in any of them (User.dialog)
+        for v in user.open_dialog(result) if isinstance(result, Dialog) else user.reflections or [user]:
             await v.send(result, persist = v is user)
     return [u.name for u in units]
 

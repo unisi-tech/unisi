@@ -30,6 +30,7 @@ class User(ModulesMixin, UserPersistMixin):
         self._init_persist()
         self.active_dialog = None
         self.progress_windows = {}      # name -> (text, commands, on_command) of the progress windows open on the clients
+        self.session_dialog = []        # the dialog that is open in the session, not in a page: of background work, of an agent
         self.last_message = None
         self.changed_units = set()
         self.touched_units = set()
@@ -44,8 +45,10 @@ class User(ModulesMixin, UserPersistMixin):
                 self.screen_module = share.screens[0] if config.mirror else share.screen_module
 
             self.handlers = share.handlers
-            # the progress windows are the session's: one dict for all its views (see progress_messages)
+            # the progress windows and the dialog are the session's: one dict and one list for all its views (see progress_messages)
             self.progress_windows = share.progress_windows
+            self.session_dialog = share.session_dialog
+            self.active_dialog = next(iter(self.session_dialog), None)
 
             if share.reflections:
                 share.reflections.append(self)
@@ -83,9 +86,12 @@ class User(ModulesMixin, UserPersistMixin):
                 self.set_screen(info.name or info.file)
 
     def taken_over(self):
-        """A page comes to a user left without one (server.make_user): it is not the administrator who left it."""
+        """A page comes to a user left without one (server.make_user): it is not the administrator who left it. The dialog that
+        was open is open in it: it may be the same page, connected again, with the dialog on its screen."""
         self.admin_ok = False
-        if getattr(self.active_dialog, 'private', False):
+        if self.session_dialog:
+            self.active_dialog = self.session_dialog[0]
+        elif getattr(self.active_dialog, 'private', False):
             self.active_dialog = None
         self.leave_closed_screen()
 
@@ -241,10 +247,24 @@ class User(ModulesMixin, UserPersistMixin):
     async def dialog(self, dialog):
         """Open dialog from background work, not as the answer to a request: in every view of the session, like the
         progress window -- a command in any of them runs its callback and closes it in the others (result4message)."""
+        await asyncio.gather(*(view.send(dialog, persist = False) for view in self.open_dialog(dialog)))
+
+    def open_dialog(self, dialog) -> list:
+        """dialog is the session's: open in all its views (returned, to send it to), and in a page that comes before it is answered."""
+        self.session_dialog[:] = [dialog]
         views = self.reflections or [self]
         for view in views:
             view.active_dialog = dialog
-        await asyncio.gather(*(view.send(dialog, persist = False) for view in views))
+        return views
+
+    def close_dialog(self, dialog) -> list:
+        """dialog is answered: at once, before a message goes out, it is open nowhere, so its callback runs once -> the views that show it"""
+        if dialog in self.session_dialog:
+            self.session_dialog.clear()
+        views = [view for view in self.reflections or [self] if view.active_dialog is dialog]
+        for view in views:
+            view.active_dialog = None
+        return views
 
     def progress_message(self, name, value, commands, *updates):
         msg = TypeMessage('progress', None if value is None else str(value), *updates, user = self)
@@ -273,6 +293,8 @@ class User(ModulesMixin, UserPersistMixin):
             self.voice.stop()                
         if self.reflections: #reflections is common array
             self.reflections.remove(self) #not optimized for len == 1 -> clear(), because weird bug occurs
+            if not self.reflections and (root := Unishare.sessions.get(self.session)):
+                root.active_dialog = self.active_dialog     # the page that comes takes over the first user of the session, gone before
         self.gone = True
         self.forget()
         session_registry.closed(self.session, self)
@@ -389,10 +411,7 @@ class User(ModulesMixin, UserPersistMixin):
         self.handling(message)
         dialog = self.active_dialog
         if dialog and message.path == [dialog.name]:    # its command; the name: not the one another page has just answered
-            views = [view for view in self.reflections or [self] if view.active_dialog is dialog]
-            for view in views:                          # at once, before a message goes out: the callback runs once
-                view.active_dialog = None
-            for view in views:
+            for view in self.close_dialog(dialog):
                 if view is not self:                    # the page that answers has closed it
                     await view.send(close_message, persist=False)
             result = await self.eval_handler(dialog.changed, dialog, message.value)

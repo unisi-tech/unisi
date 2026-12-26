@@ -336,7 +336,7 @@ async def websocket_handler(request):
                     res = toJson(prepared)
             except Exception as e:  # an answer that can not be made is an error too: the page waits for one
                 if res is user.active_dialog:
-                    user.active_dialog = None       # it is not open: the page has not got it
+                    user.close_dialog(res)          # it is not open: the page has not got it
                 prepared = user.failure('The answer can not be sent', e)
                 res = toJson(prepared)
             try:
@@ -357,13 +357,15 @@ async def websocket_handler(request):
             old.send = detached
             await old.delete()
             await send(True)
-            await send_progress()
+            await send_open()
 
-        async def send_progress():
-            """after the screen (it closes a progress window): the progress windows open in the
-            session -- the page comes to a shared session while they are shown by its other views"""
+        async def send_open():
+            """after the screen (it closes a progress window): the progress windows and the dialog open in
+            the session -- the page comes while they are shown by its other views, or were by a page that has gone"""
             for msg in user.progress_messages():
                 await send(msg, persist=False)
+            if user.active_dialog:
+                await send(user.active_dialog, persist=False)
 
         user.send = send         
         user.ws = ws    # the admin panel disconnects the users of a deleted session
@@ -371,7 +373,7 @@ async def websocket_handler(request):
 
         await send(True if status else empty_app) 
         if status:
-            await send_progress()
+            await send_open()
         if isinstance(user, AdminUser): # the page /admin shows the panel at once
             await send(await open_for(user))
         try:

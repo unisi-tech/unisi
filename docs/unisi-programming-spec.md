@@ -325,7 +325,7 @@ Common helper methods:
   message has `name`, and a click sends it back as `value`. The open ones are `user.progress_windows`
   (name -> text, commands, on_command), one dict for all the views of the session.
   Such work keeps its session after the last page of it is gone (`User.forget`): with `config.share` a page
-  that comes takes the user of the work over -- the window, its commands and what the work sends itself
+  that comes takes the user of the work over -- the window, its commands, the dialog that is open (§10) and what the work sends itself
   (`user.send`: its result at the end, which one more view of the user would not get) --, not a new user
   that knows nothing of it (and would start it a second time); closing the window forgets the session that
   no page shows.
@@ -391,8 +391,8 @@ screen, the voice and a command of a progress window work as without it.
 
 Background work (an `asyncio` task, not the answer to a request) opens a dialog with `await user.dialog(Dialog(...))`:
 like the progress window, it is the session's -- every view of a shared session shows it, a command in any of
-them runs the callback and closes it in the others. The task waits for the answer itself (e.g. on a future the
-callback resolves); Esc gives the callback `None`.
+them runs the callback and closes it in the others, and a page that comes while it is open (F5, one more window) shows
+it too. The task waits for the answer itself (e.g. on a future the callback resolves); Esc gives the callback `None`.
 
 ## 11. Unit Catalog (Practical API)
 

@@ -59,7 +59,8 @@ separately fired over the wire for this document.)
 
 ### 3.1 `screen` — full screen replace
 
-Sent as the very first message on connect, and again any time the server
+Sent as the very first message on connect (then come the `progress` windows and
+the `dialog` that are open in the session, if any), and again any time the server
 decides the whole screen needs replacing (navigating to a different screen,
 or a handler returning `True`/`Redesign`).
 

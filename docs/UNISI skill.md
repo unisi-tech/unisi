@@ -327,14 +327,15 @@ responses, so the job **must** end with `await user.progress(None)` (in a
 `commands` removes them and drops `on_command`. Jobs that may run at the same
 time pass `name=` in every call, the closing one too: a window each, one under
 another; without it they take one window from each other. A question from such a job —
-`await user.dialog(Dialog(...))` (spec §10): open in every view of the session,
-the callback runs on a command in any of them (Esc — `None`); the job awaits a
-future the callback resolves. A `Dialog` merely *sent* from a task has no
+`await user.dialog(Dialog(...))` (spec §10): open in every view of the session
+and in a page that comes before the answer (F5, one more window), the callback
+runs on a command in any of them (Esc — `None`); the job awaits a future the
+callback resolves. A `Dialog` merely *sent* from a task has no
 `active_dialog`, and its buttons do nothing. The job outlives its page (the
 tab slept, the network dropped): while its window with commands is open the
 session is not forgotten (`User.forget`), and with `share` a page that comes
 takes the job's user over (`server.make_user`) — the window, working buttons,
-the same module state (a "running" flag of the app) and what the job sends with
+the dialog that is open, the same module state (a "running" flag of the app) and what the job sends with
 `user.send` (its result at the end) — instead of a fresh user that would show
 nothing and start the job a second time (vidcreator, 2026-12-05). Not a view of
 it: a view gets the window and dialogs, but `user.send` of the job still goes to
