@@ -174,11 +174,19 @@ class User(ModulesMixin, UserPersistMixin):
                 view.changed_units.clear()
         return list(self.changed_units)
 
+    @property
+    def screen_changed(self):
+        """The screen this view shows has changed (its blocks), or is another one now: it goes whole, instead of the answer."""
+        return any(unit is self.screen for unit in self.changed_units)
+
     async def share_units(self, units, persist = False):
-        """Units a request of this view changed -> the other views of the session, each those of its own screen."""
+        """Units a request of this view changed -> the other views of the session, each those of its own screen. The screen
+        itself (a handler has changed its blocks) goes whole: the page draws what is new in it."""
         for view in self.reflections:
-            if view is not self and units and (message := Message(*units, user = view)).updates:
-                await view.send(message, persist = persist)
+            if view is not self and units:
+                message = True if any(u is view.screen for u in units) else Message(*units, user = view)
+                if message is True or message.updates:
+                    await view.send(message, persist = persist)
 
     async def reflect(self, message, result, persist=True, units=()):
         # message is None for an out-of-band reflect not tied to an incoming
@@ -187,15 +195,21 @@ class User(ModulesMixin, UserPersistMixin):
         # units: what the request changed (session_changes before the answer) -- the handler's side effects,
         # which the other views would not get otherwise; those the result carries go with it.
         if self.reflections and not (message and message.screen_type):
-            if result:
+            # an answer to a query (`get`, `complete`, `append`) is the page's that has asked: another one has no such query, and
+            # the table that went with it made that one ask for its rows again, and so the pages asked each other on and on
+            query = isinstance(result, Message) and hasattr(result, 'message')
+            if result and not query:
                 await self.broadcast(result, persist=persist)
-            carried = result.contains if isinstance(result, Message) else (lambda unit: False)
+            if isinstance(result, Message) and not query:
+                carried = result.contains
+            else:       # True, Redesign: the screen has gone to the views that show it
+                carried = lambda unit: unit is self.screen and (result is True or result == Redesign)
             await self.share_units([u for u in units if not carried(u)], persist)
-            if message and not self.is_stale(message):
+            if message and not (query and message.event != 'append') and not self.is_stale(message):
                 # (a stale message's path means nothing on the current screen, so it
                 # cannot be resolved to the element it was addressed to -- see is_stale)
                 msg_object = self.find_element(message)
-                if not isinstance(result, Message) or not result.contains(msg_object):
+                if not carried(msg_object) and not any(u is msg_object for u in units):
                     await self.broadcast(msg_object, persist=persist)
 
     async def progress(self, value, *updates, commands = None, on_command = None, name = None):
@@ -281,7 +295,8 @@ class User(ModulesMixin, UserPersistMixin):
     def update_menu(self):
         menu = self.open_menu()
         for s in self.screens:
-            s.screen.menu = menu
+            if vars(s.screen).setdefault('menu', menu) != menu:     # the first one and the same one are not a change
+                s.screen.menu = menu
 
     def open_menu(self):
         return [[info.name, info.icon] for info in self.screen_registry if self.may_open(info)]
@@ -348,7 +363,7 @@ class User(ModulesMixin, UserPersistMixin):
             error = self.failure(f'{message.value if message.screen_type else strpath(message.path)} has failed', e)
             if unit := self.rejected(message):
                 self.changed_units.add(unit)
-            if any(u.type == 'screen' for u in self.changed_units):
+            if self.screen_changed:
                 await self.send_changes()       # the screen the handler has opened would go instead of the error
             return error
 
@@ -583,13 +598,15 @@ class User(ModulesMixin, UserPersistMixin):
         if persist:
             self.sync_keyed_persist()
         persist_units = self._pending_persist_units | self.changed_units | self.touched_units
-        reload_screen = any(u.type == 'screen' for u in self.changed_units)
+        reload_screen = self.screen_changed
         if raw is True or raw == Redesign or reload_screen:
-            self.screen.reload = reload_screen or raw == Redesign
+            reload = reload_screen or raw == Redesign
             raw = self.screen
+            # vars, here and below: it is not a change of the screen. As one it was registered in the first view of the session,
+            # and the screen went there instead of the next answer (or of a progress window) whenever another page opened one
+            vars(raw)['reload'] = reload
             if config.screens and self.screens:
                 # the views of a session share the screen, not the menu; the id is what the client uploads files with.
-                # vars: it is not a change of the screen to be sent to the others
                 vars(raw).update(menu=self.open_menu(), session=self.session)
         else:
             match raw:

@@ -3,13 +3,17 @@ A session open in several pages (`config.share`).
 A dialog is open in each page that shows it, a command in any of them answers it -- once -- and closes it in all. The dialog of
 a handler was open only in the page of the handler: another page showed it too, could not answer it, and kept it on the screen
 after a click in the first one.
+An answer is the page's own: when another page opened a screen, the first one got its whole screen instead of the next answer,
+and an answer to a query of one page (`get`, `complete`, `append`) went to the others, which showed an error -- with a table of
+the database on the screen two pages asked each other for its rows without end.
 """
 import pytest
 import pytest_asyncio
 
 import unisi.server as server_mod
-from unisi.common import Info, Unishare
-from unisi.containers import Dialog
+from unisi.common import Info, Redesign, Unishare
+from unisi.containers import Block, Dialog
+from unisi.tables import Table
 from unisi.units import Edit
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.usefixtures("clean_state")]
@@ -160,3 +164,107 @@ async def test_what_has_changed_before_the_answer_is_not_lost_with_the_closing(o
     assert (await page.until("action", "close"))["updates"] == []
     answer = await page.until("info", "answered Ok")
     assert [(u["path"][0], u["data"]["value"]) for u in answer["updates"]] == [("Plain", "background")]
+
+
+# -- the screen ------------------------------------------------------------------------------------------------------
+
+def save_does(page, handler):
+    """what the button Save of the screen Home does, in any page"""
+    page.view.handlers[page.view.screen_module.save_button, "changed"] = handler
+
+
+SAVE = ["Save", "Root"]
+
+
+@pytest.mark.parametrize("opening", ["another page comes", "a switch of the screen", "its own screen again"])
+async def test_an_answer_is_not_replaced_by_the_screen_when_another_page_opens_one(open_pages, opening):
+    first, second = await open_pages("Home", "Home")
+    save_does(first, lambda *_: Info("saved"))
+    await first.say(SAVE)
+    await first.until("info", "saved")                          # the session has got a message already
+    if opening == "another page comes":
+        await open_pages("Other")
+    else:
+        await second.say(["root"], "Other" if "switch" in opening else "Home")
+        await second.until("screen")
+    await first.say(SAVE)
+    assert (await first.ws.receive_json(timeout=5))["value"] == "saved"
+
+
+async def test_a_progress_window_is_shown_after_another_page_has_come(open_pages):
+    first, = await open_pages("Home")
+
+    async def work(*_):
+        await first.view.progress("Working", commands=["Stop"], on_command=lambda _: None)
+    save_does(first, work)
+    first.view.screen_module.plain_edit.value = "typed"
+    await first.say(["Plain", "Root"], "typed")
+    assert await first.ws.receive_json(timeout=5) is None
+    await open_pages("Home")
+    await first.say(SAVE)
+    message = await first.ws.receive_json(timeout=5)
+    assert (message["type"], message["value"], message["commands"]) == ("progress", "Working", ["Stop"])
+
+
+@pytest.mark.parametrize("acting", [0, 1])
+@pytest.mark.parametrize("answer", [None, True, Redesign], ids=["None", "True", "Redesign"])
+async def test_a_changed_screen_goes_to_all_its_pages_once(open_pages, acting, answer):
+    pages = await open_pages("Home", "Home", "Other")
+
+    def add_block(*_):
+        pages[acting].view.screen.blocks = [*pages[acting].view.screen_module.blocks, Block("New", Edit("Fresh", ""))]
+        return answer
+    save_does(pages[0], add_block)
+    await pages[acting].say(SAVE)
+    for page in pages[:2]:
+        assert [block["name"] for block in (await page.until("screen"))["blocks"]] == ["Root", "New"]
+    save_does(pages[0], lambda *_: Info("saved"))
+    for page in (pages[1 - acting], pages[acting]):             # and the next answers are answers
+        await page.say(SAVE)
+        while (message := await page.ws.receive_json(timeout=5)) is None or message["type"] != "info":
+            assert message is None or message["type"] == "update"
+        await pages[0 if page is pages[1] else 1].until("info", "saved")
+    await pages[2].say(["OtherField", "Root"], "typed")
+    assert await pages[2].ws.receive_json(timeout=5) is None    # a page on another screen has got nothing
+
+
+async def test_an_answer_to_a_query_is_only_for_the_page_that_asks(open_pages):
+    first, second = await open_pages("Home", "Home")
+    root = first.view.screen_module.root
+    root.value = [*root.value, table := Table("Rows", headers=["n"], rows=[["one"]])]
+    table.complete, table.get = lambda *_: ["a", "b"], lambda *_: {"update": "updates", "index": 0, "data": []}
+    first.view.handlers[first.view.screen_module.plain_edit, "changed"] = lambda *_: Info("changed")
+    for page, other in (first, second), (second, first):
+        for event in "complete", "get":
+            await page.say(["Rows", "Root"], 0, event=event)
+            assert await page.until(event)
+        await page.say(["Plain", "Root"], "x")                  # what comes to the other page next is this
+        assert (await other.ws.receive_json(timeout=5))["value"] == "changed"
+        await other.until("update")
+        await page.until("info")
+
+        count = len(table.rows)
+        await page.say(["Rows", "Root"], "", event="append")
+        assert (await page.until("append"))["value"] == [None]
+        update, = (await other.ws.receive_json(timeout=5))["updates"]       # the table with the new row, once
+        assert update["path"] == ["Rows", "Root"] and len(update["data"]["rows"]) == count + 1
+        await page.say(["Plain", "Root"], "y")
+        assert (await other.ws.receive_json(timeout=5))["value"] == "changed"
+        await other.until("update")
+        await page.until("info")
+
+
+async def test_a_menu_is_a_change_of_the_screen_only_if_it_differs(open_pages):
+    page, = await open_pages("Home")
+    await page.say(["Plain", "Root"], "typed")
+    await page.ws.receive_json(timeout=5)
+    user = page.view
+    user.update_menu()
+    assert not user.changed_units
+    user.screen_registry[0].icon, icon = "star", user.screen_registry[0].icon
+    try:
+        user.update_menu()
+        assert user.changed_units == {user.screen} and [user.screen_registry[0].name, "star"] in user.screen.menu
+    finally:
+        user.screen_registry[0].icon = icon
+        user.changed_units.clear()

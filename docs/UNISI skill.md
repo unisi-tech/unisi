@@ -696,7 +696,9 @@ connection.
   message being handled is set on all views (`user.handling`) for the echo check
   of `register_changed_unit`, the answering view gathers the changes of all of
   them (`user.session_changes`) and the others get those of their own screen
-  (`user.share_units`, from `reflect`).
+  (`user.share_units`, from `reflect`) -- the screen itself, if a handler has
+  changed its blocks. The answer to a query (`get`, `complete`, `append`) goes
+  only to the view that has asked.
   A view compiles no screen: one it opens that the session has not loaded yet
   (navigation, or anew after a hot reload) is compiled by its first view and
   handed to it (`ensure_screen`). A compile binds every block of the session to
