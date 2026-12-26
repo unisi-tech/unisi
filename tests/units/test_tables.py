@@ -46,6 +46,7 @@ Regression tests for the bugs fixed alongside this suite are labelled
 """
 import json
 from dataclasses import dataclass, FrozenInstanceError
+from typing import ClassVar, Optional
 
 import pandas as pd
 import pytest
@@ -190,6 +191,61 @@ class TestAcceptCellValueNonPersistent:
         t = Table('t', headers=['Name'], rows=[['']])
         t.modify(t, {'delta': 0, 'cell': 0, 'value': 'hello'})
         assert plain(t.rows) == [['hello']]
+
+    def typed(self, table, *keys, delta=0, cell=0):
+        """The field is sent after each key: the user types on in it."""
+        for value in keys:
+            table.modify(table, {'delta': delta, 'cell': cell, 'value': value})
+        value = row_values(plain(table.rows)[delta])[cell]
+        return value, type(value)
+
+    @pytest.mark.parametrize("text", ["007", "12", "+79161234567", "1e3", "nan", "1.10", "", " x "])
+    def test_regression_a_column_of_texts_keeps_what_is_typed(self, text):
+        t = Table('t', headers=['Code'], rows=[["A1"], [None], [""], ["003"]])
+        assert self.typed(t, text) == (text, str)
+        assert self.typed(t, text, delta=1) == (text, str)
+
+    @pytest.mark.parametrize("rows, text, value", [
+        ([[30], [40]], "42", 42), ([[30], [40]], "4.5", 4.5), ([[30], [40]], "007", 7), ([[30], [40]], " 7 ", 7), ([[30], [40]], "1e3", 1000.0),
+        ([[30], [40]], "+5", 5), ([[30], [40]], ".5", .5), ([[1.5], [None]], "3", 3.0), ([[1.5], [2]], "3", 3), ([[30], [40]], "12345678901234567890", 12345678901234567890),
+        ([[30], [40]], "abc", "abc"), ([[30], [40]], "nan", "nan"), ([[30], [40]], "inf", "inf"), ([[30], [40]], "1_000", "1_000"), ([[30], [40]], "", ""),
+        ([[30], [40]], "9" * 5000, "9" * 5000), ([[True], [30]], "4", 4)])
+    def test_a_column_of_numbers_takes_numbers(self, rows, text, value):
+        assert self.typed(Table('t', headers=['N'], rows=rows), text) == (value, type(value))
+
+    @pytest.mark.parametrize("text, value", [
+        ("007", "007"), ("12", 12), ("-3", -3), ("0", 0), ("12.5", 12.5), ("12.50", 12.5), ("+79161234567", "+79161234567"), ("89161234567", 89161234567),
+        ("1e3", "1e3"), ("5.", "5."), ("4111111111111111", "4111111111111111"), ("0.1234567890123456", "0.1234567890123456"), ("nan", "nan"), ("abc", "abc")])
+    @pytest.mark.parametrize("others", [[], [[None], [""]], [[5], ["B2"]], [[True]]])
+    def test_regression_nothing_is_lost_where_the_column_does_not_tell(self, text, value, others):
+        t = Table('t', headers=['Any'], rows=[row[:] for row in others])
+        t.append(t, '')
+        keys = [text[:i] for i in range(1, len(text) + 1)]
+        assert self.typed(t, *keys, delta=len(others)) == (value, type(value))
+
+    def test_what_users_have_typed_tells_nothing_of_the_column(self):
+        t = Table('t', headers=['Phone', 'Age'], rows=[])
+        for number, (phone, age) in enumerate([("89161234567", "30"), ("+79161234567", "041"), ("002", "50")]):
+            t.append(t, '')
+            self.typed(t, phone, delta=number), self.typed(t, age, delta=number, cell=1)
+        assert plain(t.rows) == [[89161234567, 30], ["+79161234567", "041"], ["002", 50]]
+
+    def test_a_cleared_number_is_a_number_again(self):
+        t = Table('t', headers=['Name', 'Age'], rows=[["Ann", 30]])
+        assert self.typed(t, "3", "", "a", "", "4", "41", cell=1) == (41, int)
+
+    def test_other_rows_tell_anew(self):
+        t = Table('t', headers=['A'], rows=[[1]])
+        assert self.typed(t, "007") == (7, int)
+        t.rows = [["x"]]
+        assert self.typed(t, "007") == ("007", str)
+        t.rows[0][0] = "y"
+        assert self.typed(t, "008") == ("008", str)
+
+    def test_what_was_picked_from_a_list_stays_as_it_is(self):
+        t = Table('t', headers=['N'], rows=[[1.5]])
+        for value in 5, 2.5, None, [1, 2], True:
+            assert self.typed(t, value) == (value, type(value))
 
     def test_writes_the_correct_row_and_column(self):
         t = Table('t', headers=['A', 'B'], rows=[[1, 2], [3, 4]])
@@ -565,6 +621,46 @@ class TestDataclassFromDict:
         assert _dataclass_from_dict(RowV1, saved) == RowV1('Bob', 40)
 
 
+@dataclass
+class Item:
+    code: str
+    count: "int | None"
+    price: float
+    size: "Unknown" = None      # noqa: F821 -- a name that is not there: nothing is known of the fields then
+
+
+class TestTypesOfDataclassFields:
+    """What is typed in a cell of a dataclass row is of the type that its field is declared with."""
+
+    def typed(self, row_type, text):
+        t = Table('t', headers=['Code', 'Count', 'Price'], rows=[], row_type=row_type)
+        t.rows.append(row_type(None, None, None))
+        for cell in range(3):
+            t.modify(t, {'delta': 0, 'cell': cell, 'value': text})
+        return [(value, type(value)) for value in row_values(t.rows[0])[:3]]
+
+    def test_a_declared_field(self):
+        @dataclass
+        class Good:
+            kind: ClassVar[int] = 1         # it is no field
+            code: str
+            count: "int | None"
+            price: Optional[float]
+
+        assert self.typed(Good, "007") == [("007", str), (7, int), (7.0, float)]
+        assert self.typed(Good, "12") == [("12", str), (12, int), (12.0, float)]
+
+    def test_a_declaration_that_can_not_be_read(self):
+        assert self.typed(Item, "007") == [("007", str)] * 3
+        assert self.typed(Item, "12") == [(12, int)] * 3
+
+    def test_rows_that_came_back_as_dicts(self):
+        t = Table('t', headers=['Code', 'Count', 'Price'], rows=[{'code': 'A1', 'count': 5, 'price': 1.5}])
+        for cell in range(3):
+            t.modify(t, {'delta': 0, 'cell': cell, 'value': '007'})
+        assert t.rows[0] == {'code': '007', 'count': 7, 'price': 7.0}
+
+
 class TestTableRowType:
     """Table's optional row_type -- explicit, or inferred at construction
     -- stored as the private _row_type (never sent to the client)."""
@@ -798,6 +894,13 @@ class TestAcceptPandaCell:
         t.modify(t, {'delta': 0, 'cell': 1, 'value': '99'})
         assert t.panda.iat[0, 1] == 99.0
         assert plain(t.rows)[0] == ['Alice', 99.0]
+
+    def test_regression_a_code_stays_a_code(self):
+        t = Table('t', panda=pd.DataFrame({'code': ['A1', '003'], 'n': [1, 2], 'x': [1.5, 2.5]}))
+        for cell, value in enumerate(('007', '42', '3')):
+            t.modify(t, {'delta': 0, 'cell': cell, 'value': value})
+        assert plain(t.rows)[0] == ['007', 42, 3.0] == t.panda.iloc[0].tolist()
+        assert [str(kind) for kind in t.panda.dtypes[1:]] == ['int64', 'float64']
 
     def test_bool_value_not_coerced(self):
         df = pd.DataFrame({'active': [False, False]})

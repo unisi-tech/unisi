@@ -622,6 +622,17 @@ differently — nothing about the wire protocol depends on it.
 Table("Logs", headers=["Time", "Message"], rows=[...], max_column_length=80)
 ```
 
+What is typed in a cell comes to `modify` as text. A table without `id` declares
+no types, so the default handler (`accept_cell_value`, the same for a panda table)
+looks at what the column holds when its first cell is edited: in a column of
+texts the text stays as it was typed (`007`, `+79161234567`), in a column of
+numbers a number is made of it, if it is one (`12` is an `int`, `12.5` a
+`float`, in a column of floats only everything is a `float`). A field of a
+dataclass row declared `str`, `int` or `float` tells that itself. Where nothing
+tells — the column is empty or holds both — only what reads the same as a number
+becomes one: `12` and `-3.5`, not `007`, `+5` or `1e3`. A table with an `id` has
+its `fields` for that (`docs/persistent_tables.md` §3.2).
+
 Row representation — list or dataclass (non-persistent tables only):
 
 `rows` for a non-persistent table (no `id=`) may be the classic

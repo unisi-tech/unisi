@@ -3,12 +3,15 @@ from .units import Unit, ChangedProxy
 from .common import *
 from .dbunits import Dblist, rows_lock
 from .llmrag import get_property
-import asyncio, dataclasses
+import asyncio, dataclasses, numbers, re, types, typing
 from collections import OrderedDict
 
 relation_mark = 'Ⓡ'
 exclude_mark = '✘'
 max_len_rows4llm = 30
+
+_NUMBER = re.compile(r'[+-]?([0-9]+[.]?[0-9]*|[.][0-9]+)(e[+-]?[0-9]+)?', re.I)
+_PLAIN_NUMBER = re.compile(r'(?=.{1,15}$)-?(0|[1-9][0-9]*)([.][0-9]+)?')     # nothing of it is lost when it becomes a number
 
 def _dataclass_instance(row):
     """If `row` is a dataclass instance -- optionally wrapped in a
@@ -189,19 +192,54 @@ def get_chunk(obj, start_index):
     delta, data = obj.rows.get_delta_chunk(start_index)
     return {'update': 'updates', 'index': delta, 'data': data}
 
-def accept_cell_value(table, dval: dict):            
+def _field_type(row_type, cell):
+    """str, int or float, if the field of the dataclass is declared so (`str | None` too)."""
+    try:
+        hint = typing.get_type_hints(row_type)[dataclasses.fields(row_type)[cell].name]
+    except Exception:       # no dataclass, or a name in a hint that is not known
+        return None
+    hints = typing.get_args(hint) if typing.get_origin(hint) in (typing.Union, types.UnionType) else [hint]
+    known = [hint for hint in hints if hint in (str, int, float)]
+    return known[0] if len(known) == 1 else None
+
+def _column_type(table, cell):
+    """What a column of a table without `id` holds: str; float; int -- numbers, not only float ones; None -- there is nothing in it, or
+    not the same. Its rows tell that when a cell of the column is edited for the first time: what is typed later tells
+    nothing, 0 is the beginning of 007."""
+    known = table.__dict__.get('_column_types')
+    if known is None:
+        object.__setattr__(table, '_column_types', known := {})
+    if cell not in known:
+        rows, found = table.rows._obj if isinstance(table.rows, ChangedProxy) else table.rows, set()
+        for row in rows:
+            value = (row_values(row)[cell:cell + 1] or [None])[0]
+            if value is not None and value != '':
+                found.add(next((kind for kind, its in ((str, str), (bool, bool), (int, numbers.Integral), (float, numbers.Real)) if isinstance(value, its)), object))
+        row_type = getattr(table, '_row_type', None) or _infer_row_type(rows)
+        known[cell] = _field_type(row_type, cell) or (found.pop() if found in ({str}, {float}) else int if found and found <= {int, float} else None)
+    return known[cell]
+
+def _cell_value(table, dval):
+    """What is typed in a cell of a table without `id`, whose columns are declared nowhere: a text in a column of texts, a number in a
+    column of numbers. Where the column does not tell, a number is made only of a text that says the same as a number."""
     value = dval['value']
+    if not isinstance(value, str):
+        return value        # a flag, or what was picked from a list
+    kind = _column_type(table, dval['cell'])
+    if kind is str or not (_NUMBER.fullmatch(value.strip()) if kind else _PLAIN_NUMBER.fullmatch(value)):
+        return value
+    try:
+        return float(value) if kind is float else int(value)
+    except ValueError:
+        return float(value) if len(value) < 400 else value
+
+def accept_cell_value(table, dval: dict):            
     if hasattr(table,'id'):
         # as it was typed: a number is made of it in a column of numbers, '007' in a column of texts stays '007'
         table.rows.update_cell(**dval)
         dval['value'] = table.rows[dval['delta']][dval['cell']]
         return
-    if not isinstance(value, bool):
-        try:
-            value = float(value)        
-        except:
-            pass            
-    set_cell(table.rows[dval['delta']], dval['cell'], value)
+    set_cell(table.rows[dval['delta']], dval['cell'], _cell_value(table, dval))
             
 def present_value(table, message):
     """The value of a message about rows that tells them by their last cells as well (`rows`, docs/protocol.md 4.1), with the numbers
@@ -444,9 +482,11 @@ class Table(Unit):
 
     def __setattr__(self, name, value):
         super().__setattr__(name, value)
-        if name == 'rows' and isinstance(value, Dblist):
-            with rows_lock:
-                value.units.add(self)
+        if name == 'rows':
+            self.__dict__.pop('_column_types', None)
+            if isinstance(value, Dblist):
+                with rows_lock:
+                    value.units.add(self)
 
     def drop_selected(self, index = None):
         """The row *index* is deleted, all of them if there is no index: the other selected rows are still the ones that were selected."""
@@ -496,6 +536,7 @@ class Table(Unit):
         shouldn't mark the table changed or queue a redundant client
         update on top of whatever the restore itself already triggers.
         """
+        self.__dict__.pop('_column_types', None)
         row_type = self._row_type
         if row_type is None or not self.rows:
             return
@@ -598,15 +639,10 @@ def delete_panda_row(table, value):
     delete_table_row(table, value)    
 
 def accept_panda_cell(table, value_pos: dict):
-    value = value_pos['value']
-    if not isinstance(value, bool):
-        try:
-            value = float(value)        
-        except:
-            pass                
+    value = _cell_value(table, value_pos)
     row_index, col_index = value_pos['delta'], value_pos['cell']
     table.panda.iat[row_index,col_index] = value
-    accept_cell_value(table, value_pos)
+    accept_cell_value(table, {**value_pos, 'value': value})
 
 def append_panda_row(table, row_index):    
     df = table.panda

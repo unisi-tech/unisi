@@ -262,6 +262,11 @@ A `modify` handler that recomputes *other* cells (`table.rows = ...`) must
 `return table` explicitly, otherwise the client sees the update only on the
 next message. This is the one case where returning a unit is not redundant.
 
+What is typed in a cell comes as text. Without a `modify` of your own a column of
+numbers gets a number of it and a column of texts keeps the text (`007`); the
+rows tell which one it is, or the field types of a dataclass row. An empty
+column gets a number for `12`, a text for `007` — `unisi-programming-spec.md` §12.
+
 `value` is the current selection, not a row count or a flag:
 - `None` — nothing selected
 - `int` — index of the selected row (0-based), when `multimode=False`
