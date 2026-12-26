@@ -142,6 +142,8 @@ class User(ModulesMixin, UserPersistMixin):
             if user is self:
                 return
             if user.screen_module is screen:
+                if isinstance(message, Dialog):
+                    user.active_dialog = message    # it is open there too: a command in any of the pages answers it
                 if config.screens and getattr(prepared, 'type', None) == 'screen':     # with the menu of that view
                     await user.send(Redesign if prepared.reload else True, persist=False)
                 else:
@@ -370,21 +372,20 @@ class User(ModulesMixin, UserPersistMixin):
     async def result4message(self, message):
         result = None
         self.handling(message)
-        if dialog := self.active_dialog:
-            if len(message.path) == 1: #dialog command button is pressed
-                for view in self.reflections or [self]:     # a dialog of background work is open in each (User.dialog)
-                    if view.active_dialog is dialog:
-                        view.active_dialog = None
-                if self.reflections and not getattr(dialog, 'private', False):
-                    # persist=False: this notice fires before dialog.changed (the
-                    # actual callback) has run at all -- see prepare_result's docstring.
-                    await self.broadcast(close_message, persist=False)
-                result = await self.eval_handler(dialog.changed, dialog, message.value)
-            else:
-                el = self.find_element(message)
-                if el:
-                    result = await self.process_element(el, message)
-        else:
+        dialog = self.active_dialog
+        if dialog and message.path == [dialog.name]:    # its command; the name: not the one another page has just answered
+            views = [view for view in self.reflections or [self] if view.active_dialog is dialog]
+            for view in views:                          # at once, before a message goes out: the callback runs once
+                view.active_dialog = None
+            for view in views:
+                if view is not self:                    # the page that answers has closed it
+                    await view.send(close_message, persist=False)
+            result = await self.eval_handler(dialog.changed, dialog, message.value)
+        elif dialog and message.path[1:] not in ([], ['progress']):
+            el = self.find_element(message)
+            if el:
+                result = await self.process_element(el, message)
+        else:       # an open dialog does not take a switch of the screen, the voice or a command of a progress window
             result = await self.process(message)
         if result and isinstance(result, Dialog):
             self.active_dialog = result
@@ -577,6 +578,8 @@ class User(ModulesMixin, UserPersistMixin):
         is only handed to _save_persist_if_needed (and reset) the next time
         persist=True actually runs.
         """
+        if getattr(raw, 'type', None) == 'action':
+            return raw      # a page closes its dialog without applying updates: what has changed so far goes with the answer
         if persist:
             self.sync_keyed_persist()
         persist_units = self._pending_persist_units | self.changed_units | self.touched_units

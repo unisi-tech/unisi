@@ -212,13 +212,15 @@ class Dialog:
 
     async def dialog_command_handler(self, button, _):        
         if user := Unishare.context_user():
-            for view in user.reflections or [user]:     # a dialog of background work is open in every view (User.dialog)
-                if view is user or view.active_dialog is self:
-                    view.active_dialog = None
-                    # persist=False: sent before self.changed (the actual callback) has run --
-                    # see User.prepare_result's docstring for why a real persist pass has to
-                    # wait for the request's genuine end instead of this early notice.
-                    await view.send(TypeMessage('action', 'close'), persist=False)
+            # it is open in each view that shows it (User.broadcast, User.dialog)
+            views = [view for view in user.reflections or [user] if view is user or view.active_dialog is self]
+            for view in views:                          # at once, before a message goes out: the callback runs once
+                view.active_dialog = None
+            for view in views:
+                # persist=False: sent before self.changed (the actual callback) has run --
+                # see User.prepare_result's docstring for why a real persist pass has to
+                # wait for the request's genuine end instead of this early notice.
+                await view.send(TypeMessage('action', 'close'), persist=False)
             return await call_anysync(self.changed, self, button.name)
 
 class Screen(Unit):

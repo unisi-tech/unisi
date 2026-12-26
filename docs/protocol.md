@@ -268,6 +268,7 @@ one frame; each is processed in order, same as if sent as separate frames.
 |---|---|
 | `["root"]` | Switch screens. `value` is the target screen's name. Answered with a full `screen` message, `reload: true` (3.5). |
 | `["voice"]` | Talk to the voice ("Mate") subsystem instead of a screen element — see §5. |
+| `["<name of the dialog>"]` | Answer the open dialog (its `name`, the question): `value` is one of its `commands`, `null` — closed without one (Esc). A command pressed with the mouse comes as the event of its button, `["Ok", "<name of the dialog>"]`. |
 | `["close"]` | Close the connection. No reply. See 4.4. |
 | `["admin"]` | Open the admin panel (4.5). Answered with a `dialog` message — the panel, or the password dialog first — or with an `error` if the panel is turned off. |
 

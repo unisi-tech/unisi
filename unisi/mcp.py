@@ -159,10 +159,7 @@ def _find(user, module, name, whole = True):
 
 async def _act(user, screen, name, value):
     unit, path = _find(user, _screen(user, screen), name, whole = False)
-    result = await user.process_element(unit, ReceivedMessage({'path': path, 'event': 'changed', 'value': value}))
-    if isinstance(result, Dialog):
-        user.active_dialog = result
-    return result
+    return await user.process_element(unit, ReceivedMessage({'path': path, 'event': 'changed', 'value': value}))
 
 
 # ── the app's tools ─────────────────────────────────────────────────────────────────────────────────────────────
@@ -209,7 +206,11 @@ async def deliver(user, result = None) -> list:
         await user.send(None)
         await user.share_units(units)
     if result is not None:                      # after the units: the client shows a dialog without applying updates
-        for v in user.reflections or [user]:
+        views = user.reflections or [user]
+        if isinstance(result, Dialog):
+            for v in views:
+                v.active_dialog = result            # open in each: a person answers it in any of them (User.dialog)
+        for v in views:
             await v.send(result, persist = v is user)
     return [u.name for u in units]
 

@@ -45,7 +45,7 @@ class FakeReflectionUser:
         self.active_dialog = None
         self.sent = []
 
-    async def send(self, message):
+    async def send(self, message, persist=True):
         self.sent.append(message)
 
 
@@ -550,7 +550,7 @@ class TestResult4MessageDialogs:
         user.reflections = [user, partner]
         seen = []
         dialog = Dialog("Sure?", lambda user, value: seen.append(value))
-        user.active_dialog = dialog
+        user.active_dialog = partner.active_dialog = dialog     # a dialog is open in each view that shows it
 
         await user.result4message(
             ReceivedMessage({"path": [dialog.name], "event": "changed", "value": "Ok"})
@@ -558,7 +558,7 @@ class TestResult4MessageDialogs:
 
         assert seen == ["Ok"]
         assert user.active_dialog is None
-        assert partner.sent  # close_message was broadcast to the other reflected session
+        assert partner.sent and partner.active_dialog is None  # close_message was sent to the other reflected session
 
     @pytest.mark.asyncio
     async def test_units_a_handler_in_the_open_dialog_returns_update_it_in_place(self, make_user, wire_send):

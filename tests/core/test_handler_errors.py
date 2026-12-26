@@ -169,9 +169,9 @@ async def test_an_answer_that_can_not_be_made_is_an_error(page, caplog):
 
 
 async def test_a_dialog_that_is_not_sent_is_not_open(page):
-    # a path of one name goes to the open dialog as its command: the switch of the screen would have gone there
     page.on(page.home.save_button, lambda *_: Dialog("Sure?", boom, HTML("Doc", Stateless())))
     assert (await page.say(["Save", "Root"]))["value"] == "The answer can not be sent: RuntimeError: no state"
+    assert page.user.active_dialog is None
     assert (await page.say(["root"], "Other"))["name"] == "Other"
 
 

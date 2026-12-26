@@ -384,7 +384,10 @@ person typed in its other fields stays. Returning the `Dialog` itself again open
 
 One dialog is open at a time: a handler returning a `Dialog` while another is open (e.g. the button
 that opens it clicked twice) replaces it on the server (`user.active_dialog`) and in the client, which
-hides the previous one without reporting it.
+hides the previous one without reporting it. In a session open in several pages (`config.share`) the dialog of a
+handler is open in each page on the same screen: its fields are filled and a command is given in any of them, the
+callback runs once, the other pages close it. An open dialog takes only what is addressed to it: a switch of the
+screen, the voice and a command of a progress window work as without it.
 
 Background work (an `asyncio` task, not the answer to a request) opens a dialog with `await user.dialog(Dialog(...))`:
 like the progress window, it is the session's -- every view of a shared session shows it, a command in any of

@@ -258,6 +258,19 @@ async def test_a_dialog_opened_in_a_joined_page_comes_after_its_units_in_both(tw
         await receive_until(first, has_update("Note", "asked"))
 
 
+async def test_a_dialog_the_agent_opens_is_answered_in_any_page(rpc, two_pages, session_id):
+    is_a = lambda type: lambda m: m and m.get("type") == type
+    async with two_pages() as (first, second):
+        await call(rpc, session_id, "ui_push", button="Ask")
+        for page in (first, second):
+            await receive_until(page, is_a("dialog"))
+        await second.send_json({"path": ["Yes", "Sure?"], "event": "changed", "value": None})
+        for page in (first, second):
+            await receive_until(page, is_a("action"))                   # closed in both
+        await receive_until(second, has_update("Log", "Yes\n"))         # its callback has run
+        assert "No dialog" in text(await call(rpc, session_id, "ui_dialog", command="Yes"))
+
+
 async def test_a_page_without_session_joins_the_apps_fixed_session(monkeypatch, session_id):
     from aiohttp.test_utils import make_mocked_request
     from unisi.common import Unishare
