@@ -135,7 +135,8 @@ class Dblist:
         return change
 
     def move(self, index=None, by=-1):
-        """The row is not there any more, or none is, or there is a new one before it (by=1): what is selected in the tables is by number."""
+        """The row is not there any more (the rows, if it is a list), or none is, or there is a new one before it (by=1): what is selected
+        in the tables is by number."""
         for unit in list(self.units):
             if unit.rows is self:
                 unit.move_selected(index, by)
@@ -170,8 +171,8 @@ class Dblist:
     def deleted(self, places):
         """The rows are deleted. *places*: the number each of them had and its ID, in their order."""
         self.past()
+        self.move([index for index, _ in places])
         for index, row_id in reversed(places):
-            self.move(index)
             self.tell("delete", index, row_id)
 
     def between(self, ids):
@@ -256,7 +257,11 @@ class Dblist:
             # kind of staleness _sync_cache() guards against above). Not
             # more rows than there are here: another thread may be writing
             # new ones (add_rows), and the DB may refuse them yet.
-            lst = self.dbtable.read_rows(skip=delta_start, limit=min(self.limit, len(self) - delta_start))
+            # After the last row of the portion before it, if that is here: an OFFSET is counted row by row, and who goes through
+            # a big table (a handler does, through the selected rows) would wait for the square of its length.
+            before = self.delta_list.get(delta_start - self.limit, ())
+            start = dict(after=before[-1][-1]) if len(before) == self.limit else dict(skip=delta_start)
+            lst = self.dbtable.read_rows(**start, limit=min(self.limit, len(self) - delta_start))
             self.delta_list[delta_start] = lst
         return delta_start, lst
 
@@ -286,10 +291,11 @@ class Dblist:
         def same(row):
             return (row_id is None or self.id_of(row) == row_id) and (last is None or row[-1] == last)
 
-        if near is not None and 0 <= near < len(self) and same(self.row(near)):
-            return near
+        there = near is not None and 0 <= near < len(self)
         if row_id is None and last is None:     # which row had the number nobody knows
-            return None
+            return near if there else None
+        if there and same(self.row(near)):
+            return near
         if self.cache is None:
             index = self.dbtable.index_of_id(last if row_id is None else row_id)
             return index if index < len(self) and same(self.row(index)) else None
@@ -359,7 +365,8 @@ class Dblist:
     @locked
     def __delitem__(self, index):
         """
-        Delete by positive/negative integer or slice, or by several numbers: `del rows[[0, 2, 5]]`.
+        Delete by positive/negative integer or slice, or by several numbers: `del rows[[0, 2, 5]]`. Several go in one statement,
+        all of them or none: a commit for each took 5 - 10 ms, and all the pages waited.
 
         Critical fix: the DB receives the actual primary key of the row
         (id_of), never the list offset.  Using the offset would silently
@@ -367,9 +374,11 @@ class Dblist:
         """
         if isinstance(index, slice) or hasattr(index, "__iter__"):
             numbers = range(len(self))
-            # Reverse order keeps smaller indices stable during iteration.
-            for i in sorted(numbers[index] if isinstance(index, slice) else {numbers[i] for i in index}, reverse=True):
-                del self[i]
+            numbers = sorted(numbers[index] if isinstance(index, slice) else {numbers[i] for i in index})
+            if len(numbers) > 1:
+                self._delete_several(numbers)
+            elif numbers:
+                del self[numbers[0]]
             return
 
         row = self.row(index)
@@ -404,6 +413,22 @@ class Dblist:
             self.clean_cache_from(next_delta_start)
         self.move(index)
         self.tell("delete", index, row_id)
+
+    def _delete_several(self, numbers):
+        """The rows with these numbers, which go in their order."""
+        table, rows = self.dbtable, [self.row(number) for number in numbers]
+        ids = [self.id_of(row) for row in rows]
+        # (through a selection: from the table, and another user may have deleted some of them there already)
+        if not (table._delete_rows(ids) if self.cache is None else table.delete_rows(ids)):
+            raise ValueError("The database has not deleted the rows: those of another table may refer to them")
+        if self.cache is None:
+            self.deleted([*zip(numbers, ids)])
+            return
+        for number in reversed(numbers):
+            del self.cache[number]
+        self.move(numbers)
+        for number, row in zip(reversed(numbers), reversed(rows)):
+            self.tell("delete", number, row[-1])
 
     # ------------------------------------------------------------------ #
     #  Cell-level update (graph / relation support)                        #

@@ -571,6 +571,14 @@ class TestWebsocketHandler:
             assert reply == "saved"
 
     @pytest.mark.asyncio
+    async def test_a_message_with_the_numbers_of_all_the_rows_of_a_big_table_is_taken(self, app_client):
+        # "Select all" in a table of 700 000 rows is 5 MB: with the limit of aiohttp, 4 MB, the connection was closed
+        async with app_client.ws_connect("/ws") as ws:
+            await ws.receive_json()  # initial screen
+            await ws.send_str(json.dumps({"path": ["Plain", "Root"], "event": "changed", "value": [*range(700_000)]}))
+            assert await ws.receive_str() == "null"
+
+    @pytest.mark.asyncio
     async def test_batch_preserves_an_earlier_explicit_result(self, app_client):
         """Regression test for server.py's websocket_handler: a batch
         (JSON array) used to keep only the *last* submessage's result,

@@ -273,8 +273,9 @@ messages answer nothing: they carry `"push": true` (2).
   the rows (a search, the rows linked to a selected one: they have numbers of
   their own) and not the page itself has changed it; when the numbers mean
   nothing, since a deleted row is put back among the others or the rows are read
-  again after an SQL statement (`dbtable.init_list()`); and when a row the page
-  has taken away is not deleted by the handler: it has to be shown again.
+  again after an SQL statement (`dbtable.init_list()`); when the page has deleted
+  rows that it had not read (4.1); and when a row the page has taken away is not
+  deleted by the handler: it has to be shown again.
 - Changes that others make do not come to a page that shows a selection: it is
   as it was when it was made.
 - What the user has selected (`value` of the table) is numbers too. When a row is
@@ -319,12 +320,17 @@ messages answer nothing: they carry `"push": true` (2).
   ```
 
   A `null` in `rows` is a row that the page has not read yet, it is selected and
-  not shown: its number is taken as it is. Rows that are not there any more drop
-  out, and a row is there once. If none is left, the handlers of `delete`, `modify` and `update` are not
-  called, that of `changed` gets `null` or `[]` (nothing is selected), and
-  `complete` is answered with an empty list. `message` in the answer is as it was
-  sent. Without `rows` a number is just a number, whatever row has it, so every
-  client SHOULD send it.
+  not shown (the button "Select all" selects thousands of such rows): its number
+  is taken as it is. A `delete` does not rely on that, the number may be that of
+  another row by now: with a `null` in `rows` it takes the rows that the page has
+  selected, which the server keeps track of from its last `changed` on, and those
+  that `rows` names. The page gets the table whole after the answer.
+
+  Rows that are not there any more drop out, and a row is there once. If none is
+  left, the handlers of `delete`, `modify` and `update` are not called, that of
+  `changed` gets `null` or `[]` (nothing is selected), and `complete` is answered
+  with an empty list. `message` in the answer is as it was sent. Without `rows` a
+  number is just a number, whatever row has it, so every client SHOULD send it.
 - `screen` (optional) — the `name` of the screen the client was displaying
   when it produced the event. A `path` names its target only by element and
   block names, so it means something only on that screen. The client keeps

@@ -275,7 +275,7 @@ user = dbtable.update(42, {'age': 31})
 # Delete one row by its list index
 del users.rows[0]
 
-# Delete multiple rows
+# Delete multiple rows, at once: all of them, or none if the DB refuses (ValueError)
 del users.rows[[0, 2, 5]]
 
 # Low-level — delete by DB ID
@@ -386,8 +386,9 @@ def night_job():                    # in a thread
   nobody knows of. Call `dbtable.init_list()` after it: the rows are read again,
   and the pages get them.
 - What the database refuses is an error and changes nothing: `ValueError` for a
-  row that is not deleted, since rows of another table refer to it, or for a
-  value that a constraint does not let in; `append` gives `None`.
+  row that is not deleted, since rows of another table refer to it (when several
+  are deleted together, none of them is), or for a value that a constraint does
+  not let in; `append` gives `None`.
 
 ---
 

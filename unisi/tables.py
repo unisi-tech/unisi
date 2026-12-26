@@ -4,6 +4,7 @@ from .common import *
 from .dbunits import Dblist, rows_lock
 from .llmrag import get_property
 import asyncio, dataclasses, numbers, re, types, typing
+from bisect import bisect_left
 from collections import OrderedDict
 
 relation_mark = 'Ⓡ'
@@ -241,9 +242,10 @@ def accept_cell_value(table, dval: dict):
         return
     set_cell(table.rows[dval['delta']], dval['cell'], _cell_value(table, dval))
             
-def present_value(table, message):
+def present_value(table, message, selected=None):
     """The value of a message about rows that tells them by their last cells as well (`rows`, docs/protocol.md 4.1), with the numbers
-    they have now: others may have deleted some above them since. Those that are gone drop out -> the value, is any of them there?"""
+    they have now: others may have deleted some above them since. Those that are gone drop out -> the value, is any of them there?
+    *selected*: the rows that the page has selected, by the numbers of now."""
     value, event, keys = message.value, message.event, message.rows
     if keys is None or not isinstance(getattr(table, 'rows', None), Dblist):
         return value, True
@@ -259,6 +261,9 @@ def present_value(table, message):
     if not isinstance(keys, list) or len(keys) != len(numbers):
         raise ValueError(f"`rows` has to be a list of the last cells of the rows {numbers}")
     places = [table.rows.place(last=key, near=number) for key, number in zip(keys, numbers)]
+    if event == 'delete' and None in keys and selected not in (None, []):
+        # the page has not read some of them, and the number of one may be that of a row that it leaves by now. It deletes what it has selected
+        places = [*(selected if isinstance(selected, list) else [selected]), *(place for place, key in zip(places, keys) if key is not None)]
     # (each once: a row that the page knows only by its number may be one of the others by now)
     places = list(dict.fromkeys(place for place in places if place is not None))
     place = places[0] if places else None
@@ -293,8 +298,11 @@ def delete_table_row(table, value):
             return table
         elif isinstance(value, list):                    
             value.sort(reverse = True)
-            for v in value:            
-                del table.rows[v]
+            if isinstance(table.rows, Dblist):
+                del table.rows[value]
+            else:
+                for v in value:
+                    del table.rows[v]
             table.value = []
         else:            
             del table.rows[value]  
@@ -490,17 +498,23 @@ class Table(Unit):
                     value.units.add(self)
 
     def move_selected(self, index = None, by = -1):
-        """The row *index* is deleted, or a new one is there now (by = 1), or there are none any more (no index): the other
-        selected rows are still the ones that were selected."""
-        def left(number):
-            return type(number) is not int or index is not None and (by > 0 or number != index)
+        """The row *index* is deleted (or several, a list of their numbers in order), or a new one is there now (by = 1), or there are
+        none any more (no index): the other selected rows are still the ones that were selected."""
+        gone = index if isinstance(index, list) else [index]
         def moved(number):
-            return number + by if type(number) is int and number >= index else number
+            if type(number) is not int:
+                return number
+            if index is None:
+                return None
+            if by > 0:
+                return number + by if number >= index else number
+            before = bisect_left(gone, number)
+            return None if before < len(gone) and gone[before] == number else number - before
         value = self.value
         if isinstance(value, list | tuple):
-            value = [moved(number) for number in value if left(number)]
+            value = [number for number in map(moved, value) if number is not None]
         else:
-            value = moved(value) if left(value) else None
+            value = moved(value)
         if value != self.value:
             self.value = value
 
@@ -625,18 +639,10 @@ class Table(Unit):
         
 def delete_panda_row(table, value):    
     pt = table.panda
-    def delete_in_panda(row_index):
-        if row_index < 0 or row_index >= len(pt):
-            raise ValueError("Row number is out of range")
-        pt.drop(index = row_index,  inplace=True)
-
-    if isinstance(value, list | tuple):                    
-        value.sort(reverse=True)
-        for row_index in value:            
-            delete_in_panda(row_index)        
-    else:            
-        delete_in_panda(value)        
-    
+    numbers = value if isinstance(value, list) else [value]
+    if any(not 0 <= number < len(pt) for number in numbers):
+        raise ValueError("Row number is out of range")
+    pt.drop(index = numbers, inplace=True)      # (at once: each time it is copied whole)
     pt.reset_index(drop=True, inplace=True)
     delete_table_row(table, value)    
 
