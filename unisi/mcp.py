@@ -16,6 +16,7 @@ from aiohttp import web
 from .common import Unishare, ReceivedMessage, Message, TypeMessage, flatten, toJson, call_anysync
 from .containers import Dialog
 from .llmrag import _type_to_schema_dict
+from .origin import refuse_foreign
 from .reloader import hold_reload
 from .sessions import open_session, session_registry
 from .utils import app_path, screens_dir
@@ -237,6 +238,7 @@ async def handler(request):
         return web.Response(status = 405)
     if request.remote not in LOCAL:
         return web.Response(status = 403)
+    refuse_foreign(request)             # the browser of this computer is local too
     try:
         msg = await request.json()
     except ValueError:

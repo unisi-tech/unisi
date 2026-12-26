@@ -11,6 +11,7 @@ from .db import db
 from .admin import AdminUser, ADMIN_PAGE, admin_enabled, is_admin_message, open_for
 from .sessions import client_id, open_session, session_registry
 from .mcp import handler as mcp_handler
+from .origin import refuse_foreign
 from .page import Page
 import traceback, json, secrets, string, os
 from urllib.parse import parse_qs
@@ -167,6 +168,7 @@ def test(fn):
     return fn
 
 async def post_handler(request):
+    refuse_foreign(request)
     reader = await request.multipart()
     field = await reader.next()
     if not field or not getattr(field, 'filename', None):
@@ -342,6 +344,7 @@ async def uploaded_file(request):
     raise web.HTTPNotFound()
 
 async def websocket_handler(request):
+    refuse_foreign(request)
     ws = web.WebSocketResponse()
     await ws.prepare(request)    
     user, status = make_user(request)

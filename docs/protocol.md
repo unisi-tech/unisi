@@ -32,6 +32,10 @@ GET ws://<host>:<port>/ws[?screen=<name>][&id=<session-id>][&page=admin]
   query: the password of the panel, if there is one, is typed into the panel.
 - `session` (optional) — the id of the session to come to; an id that is a path,
   or an unknown one with `share = True`, is answered with an `error`.
+- The handshake of a page of another site is answered with 403: the host name in
+  its `Origin` has to be that of `Host`, whatever the port, or to be named in
+  `origins` of `config.py` (spec §24). A client that is no browser sends no
+  `Origin`, or that of the server.
 - The very first thing the server sends, unprompted, is a full screen
   object (3.1) — there's no explicit "hello"/handshake message to wait for
   first.
