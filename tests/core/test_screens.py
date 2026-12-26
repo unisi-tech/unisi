@@ -6,9 +6,7 @@ import os
 from pathlib import Path
 
 import pytest
-import pytest_asyncio
 from aiohttp import FormData
-from aiohttp.test_utils import TestClient, TestServer
 from yarl import URL
 
 import unisi.server as server_mod
@@ -31,18 +29,6 @@ def closed(monkeypatch):
     monkeypatch.setattr(config, "share", True)
     monkeypatch.setattr(config, "session", "the-owner")
     monkeypatch.setattr(config, "upload_dir", "downloads")
-
-
-@pytest_asyncio.fixture
-async def client(_app_on_path, monkeypatch):
-    """a client of the application as start() builds it"""
-    apps = []
-    monkeypatch.setattr(server_mod.web, "run_app", lambda app, **_: apps.append(app))
-    for name in ("run_tests", "setup_llmrag", "ensure_unisi_typings", "fix_app_root", "ensure_directory_exists"):
-        monkeypatch.setattr(server_mod, name, lambda *_: None)
-    server_mod.start()
-    async with TestClient(TestServer(apps[0])) as client:
-        yield client
 
 
 async def page(client, query=""):

@@ -118,7 +118,7 @@ several of these.
 | `port` | `8000` | HTTP/WebSocket port |
 | `host` | `None` | The interface the server listens on: `None` — all of them, any device of the network opens the app; `'localhost'` — this computer only |
 | `appname` | `"Unisi app"` | Default header / page title |
-| `upload_dir` | `"web"` | Where uploads land; also served statically |
+| `upload_dir` | `"web"` | Where uploads land; also served statically, but the scripts of a page, an svg or an xml in it do not run (`Content-Security-Policy: sandbox`): a user may have uploaded it |
 | `hot_reload` | `False` | Live-reload on save — not only `screens/`/`blocks/`: any loaded app module (e.g. `generators.py`) or block is unloaded with everything importing it, other blocks included (before, a block importing a changed block kept running the old one), then the current screen reloads, so no restart is needed for code changes. In a shared session every view gets the new blocks together with the new screens (with the blocks alone it kept the old screen, and `persist_location` of its units returned None), and every view showing that screen, or one dropped as stale, opens it anew; a closed page gives way to a live one. Module-level state of reloaded modules is reset (a process or session object held there is created anew); `config.py` needs a restart |
 | `autotest` | `False` | `False` off · `True`/`'*'` run every fixture in `autotest/` · `[...]` a specific filename list — see §16 |
 | `logfile` | `None` | Log file path; `None` = console only |
@@ -131,7 +131,7 @@ several of these.
 | `pool` | `None` | Passed straight to `multiprocessing.Pool(pool)` — the worker pool `user.run_process()` uses (§7); `None` = `os.cpu_count()` |
 | `db_path` | `None` | SQLite file for persistent `Table(id=...)`; or set `UNISI_DB_PATH` env var |
 | `lang` | `"en-US"` | UI language |
-| `public_dirs` | `[]` | Extra static-file roots |
+| `public_dirs` | `[]` | Extra static-file roots, for the files of the app itself: a page with scripts belongs here, not in `upload_dir`. `['web/pages']` is `/web/pages/...`, as before |
 | `screens` | `[]` | The screens open to strangers; all of them — to the administrator (the password entered) and to the session of `config.session`. Set, it also serves `/<upload_dir>/<id>/...` only by the id of a session (all else 404), takes uploads only into `user.uploads` of a live session, and lets through only a client's own events and uploaded paths — spec §24 |
 | `upload_limit` | `100` | With `screens`: the largest uploaded file, MB |
 | `web_client` | `None` | Root dir of a custom UNISI-protocol web client to serve at `/` instead of the bundled one, which stays reachable at `/default` — see §15 |
@@ -584,7 +584,9 @@ Notes:
   snapshot it only at explicit moments instead of on every change.
 - **Session files: `user.dir`** = `<upload_dir>/<session-id>` (created on first
   access, served statically — its relative paths are urls). Keep a session's
-  working files there: the session is then its `.db` + that folder.
+  working files there: the session is then its `.db` + that folder. An html
+  report with scripts does not run them there — write it into a folder of
+  `public_dirs`.
 - Persistence is automatically disabled during autotest runs
   (`user.testing`) — don't design a recorded fixture that depends on it.
 - A widget inside a `blocks/` module keeps its persisted state under a

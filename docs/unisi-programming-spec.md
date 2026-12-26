@@ -40,7 +40,7 @@ Supported keys (from defaults in `unisi/utils.py`):
 | `port` | int | `8000` | HTTP/WebSocket server port |
 | `host` | str/None | `None` | The interface the server listens on: `None` — all of them, `'localhost'` — this computer only |
 | `appname` | str | `"Unisi app"` | Default app header |
-| `upload_dir` | str | `"web"` | Upload/static exposed dir |
+| `upload_dir` | str | `"web"` | Upload/static exposed dir. A document in it (html, svg, xml) opens with its scripts off: a user may have uploaded it. The pages of the app itself belong in a folder of `public_dirs` |
 | `hot_reload` | bool | `False` | Reload code changes: screens, blocks and any loaded app module — a changed module or block is unloaded together with everything importing it (transitively, incl. other blocks and screens: a block importing a changed block no longer keeps the old one), then the current screen reloads. In-place and atomic (temp file renamed over) saves both count. It works for the last connected page; in a shared session every view gets the new blocks together with the new screens (`reloader.show_reloaded`), every view showing that screen, or one the reload dropped as stale, opens it anew, and a closed page gives way to the view left in its session, or to the latest session that has a page. Module-level state of those modules is reset; `config.py` needs a restart |
 | `autotest` | bool/str/list | `False` | Autotest mode: `True`/`'*'` runs every recorded fixture, a list restricts to named files |
 | `logfile` | str/None | `None` | Optional log file |
@@ -62,7 +62,7 @@ Supported keys (from defaults in `unisi/utils.py`):
 | `reasoning` | str (optional) | unset | Default effort level (e.g. `'medium'`) forwarded as `extra_body.reasoning` for reasoning models; overridable per call via `Q(..., reasoning=...)` (§15.2) |
 | `db_path` | str/None | `None` | DB file path for persistent tables (or set `UNISI_DB_PATH` env var) |
 | `lang` | str | `"en-US"` | UI language |
-| `public_dirs` | list[str] | `[]` | Extra static roots |
+| `public_dirs` | list[str] | `[]` | Extra static roots: files of the app itself, given as they are. A folder in `upload_dir` keeps its address: `['web/pages']` is `/web/pages/...` |
 | `screens` | list[str] | `[]` | The names (or the files without `.py`) of the screens open to strangers; `[]` — all of them are open to anyone. Set, it also closes the files of the other sessions and what a client may ask for — see §24 |
 | `upload_limit` | number | `100` | With `screens`: the largest file a client uploads, MB |
 | `web_client` | str/None | `None` | Root dir of a custom UNISI-protocol web client to serve at `/` instead of the bundled one (still reachable at `/default`) — see §18 |
@@ -938,7 +938,7 @@ user.set_object(ns, path, "Gadget", {"value": 42})   # shown when the selector r
 
 All of the above share the same storage: a local SQLite file per user session (`users/<session-id>.db`), created on first write. State is never shared between users or sessions. Persistence is automatically disabled during autotest runs.
 
-Working files of a session (renders, generated images, uploads it owns) go to `user.dir` — `<upload_dir>/<session-id>`, created on first access and served statically like the rest of `upload_dir`, so a path under it is already a url (`web/<session-id>/refs/a.png`). A session is then exactly two things: `users/<session-id>.db` and `user.dir`; removing both removes it.
+Working files of a session (renders, generated images, uploads it owns) go to `user.dir` — `<upload_dir>/<session-id>`, created on first access and served statically like the rest of `upload_dir`, so a path under it is already a url (`web/<session-id>/refs/a.png`). The scripts of a page there do not run (`Content-Security-Policy: sandbox`): it comes from the address of the app, and with its scripts it would act as whoever has opened it. A report with a script of its own goes to a folder named in `public_dirs` (`web/reports`), where no user uploads anything. A session is then exactly two things: `users/<session-id>.db` and `user.dir`; removing both removes it.
 
 Save and restore both stay plain JSON in and out — deliberately, not an implementation detail: it can't execute code on load the way a binary format like `pickle` could from a file that's ultimately per-user, it stays inspectable as text for debugging, and stale data from a since-changed class tolerates being loaded as a plain dict instead of hard-failing the whole restore. Restore only ever reconstructs *Unit* instances this way, matched against the live tree by a saved id — never an arbitrary Python object, which is what keeps the "never executes code from storage" guarantee simple. A unit that needs to fix up something more than that after restore (e.g. `Table` turning a dataclass row that degraded to a plain dict back into a real instance — see §12's `row_type`) can define a zero-argument `_after_persist_restore()` method; the restore path calls it, generically, on any unit that has one, right after that unit's saved fields are applied.
 

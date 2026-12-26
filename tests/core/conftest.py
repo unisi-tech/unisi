@@ -219,7 +219,7 @@ def deliver(wire_send):
 @pytest_asyncio.fixture
 async def app_client(_app_on_path):
     """A real aiohttp TestClient wired to server.py's actual routes -- the
-    same web.get('/ws', ...)/web.static(...)/web.get('/{tail:.*}', ...)/
+    same web.get('/ws', ...)/web.get('/<upload_dir>...')/web.get('/{tail:.*}', ...)/
     web.post('/', ...) that start() itself registers, minus the
     web.run_app(...) call (which blocks forever listening on a real port
     and is explicitly out of scope for a unit test -- start()'s own tests
@@ -242,11 +242,26 @@ async def app_client(_app_on_path):
     app = web.Application()
     app.add_routes([
         web.get('/ws', server_mod.websocket_handler),
-        web.static(f'/{config.upload_dir}', config.upload_dir),
+        web.get(f'/{config.upload_dir}{{tail:(/.*)?}}', server_mod.uploaded_file),
         web.get('/{tail:.*}', server_mod.static_serve),
         web.post('/', server_mod.post_handler),
     ])
     async with TestClient(TestServer(app)) as client:
+        yield client
+
+
+@pytest_asyncio.fixture
+async def client(_app_on_path, monkeypatch):
+    """A client of the application as start() builds it."""
+    from aiohttp.test_utils import TestClient, TestServer
+    import unisi.server as server_mod
+
+    apps = []
+    monkeypatch.setattr(server_mod.web, "run_app", lambda app, **_: apps.append(app))
+    for name in ("run_tests", "setup_llmrag", "ensure_unisi_typings", "fix_app_root", "ensure_directory_exists"):
+        monkeypatch.setattr(server_mod, name, lambda *_: None)
+    server_mod.start()
+    async with TestClient(TestServer(apps[0])) as client:
         yield client
 
 

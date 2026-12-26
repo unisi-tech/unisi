@@ -205,7 +205,7 @@ async def app_client(_app_on_path):
     app = web.Application()
     app.add_routes([
         web.get('/ws', server_mod.websocket_handler),
-        web.static(f'/{config.upload_dir}', config.upload_dir),
+        web.get(f'/{config.upload_dir}{{tail:(/.*)?}}', server_mod.uploaded_file),
         web.get('/{tail:.*}', server_mod.static_serve),
         web.post('/', server_mod.post_handler),
     ])

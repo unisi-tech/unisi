@@ -302,7 +302,7 @@ async def static_serve(request: web.Request) -> web.StreamResponse:
             if target_path.is_relative_to(dir_path):
                 # First matching dir is authoritative — don't fall through to others
                 if target_path.exists():
-                    return web.FileResponse(target_path)
+                    return stored_file(target_path)
                 break
     except (ValueError, RuntimeError):
         pass
@@ -310,15 +310,34 @@ async def static_serve(request: web.Request) -> web.StreamResponse:
     # raise, not return -- see the matching comment in post_handler above.
     raise web.HTTPNotFound()
      
-async def session_file(request):
-    """/<upload_dir>/... with config.screens: a file of a session, for who knows its id (/<upload_dir>/<id>/...), or
-    of a folder in public_dirs, for all. Anything else, a folder too, is 404: what there is cannot be found out."""
+def stored_file(path) -> web.FileResponse:
+    """A file of upload_dir or of public_dirs. Those of upload_dir may be uploaded ones (seal_uploaded), but for the folders in it
+    that public_dirs names: what is there the app has put itself."""
+    response, uploads = web.FileResponse(path), Path(app_path(config.upload_dir)).resolve()
+    own = [folder for folder in (Path(directory).resolve() for directory in config.public_dirs)
+           if folder != uploads and folder.is_relative_to(uploads)]
+    response['uploaded'] = path.is_relative_to(uploads) and not any(path.is_relative_to(folder) for folder in own)
+    return response
+
+async def seal_uploaded(request, response):
+    """A document that a user has uploaded comes from the address of the app, and its scripts would act there for whoever opens it:
+    read his screens, change his data. They do not run, and a file that is not named a document is not taken for one."""
+    if response.get('uploaded'):
+        response.headers['X-Content-Type-Options'] = 'nosniff'
+        kind = response.content_type
+        if kind in ('text/html', 'text/xml', 'application/xml', 'text/xsl') or kind.endswith('+xml'):     # an svg too
+            response.headers['Content-Security-Policy'] = 'sandbox'
+
+async def uploaded_file(request):
+    """/<upload_dir>/...: a file from there. With config.screens it is one of a session, for who knows its id
+    (/<upload_dir>/<id>/...), or of a folder in public_dirs, for all. Anything else, a folder too, is 404: what there is cannot
+    be found out."""
     tail = request.match_info['tail'].lstrip('/')
     path = resolve_in_root(app_path(config.upload_dir), tail)
     session = tail.partition('/')[0]
-    if path and (client_id(session) and session_registry.knows(session)
+    if path and (not config.screens or client_id(session) and session_registry.knows(session)
             or any(path.is_relative_to(Path(directory).resolve()) for directory in config.public_dirs)):
-        return web.FileResponse(path)
+        return stored_file(path)
     raise web.HTTPNotFound()
 
 async def websocket_handler(request):
@@ -512,12 +531,12 @@ def start(user_type = User, http_handlers = None):
     run_tests(User.init_user())
                         #http_handlers has to be the first argument
     agent = [web.post('/mcp', mcp_handler), web.get('/mcp', mcp_handler)] if config.mcp else []
-    files = (web.get(f'/{config.upload_dir}{{tail:(/.*)?}}', session_file) if config.screens
-             else web.static(f'/{config.upload_dir}', config.upload_dir))
-    server_handlers = http_handlers + agent + [web.get('/ws', websocket_handler), files,
+    server_handlers = http_handlers + agent + [web.get('/ws', websocket_handler),
+        web.get(f'/{config.upload_dir}{{tail:(/.*)?}}', uploaded_file),
         web.get('/{tail:.*}', static_serve), web.post('/', post_handler)] 
 
     app = web.Application()
+    app.on_response_prepare.append(seal_uploaded)       # there the type of a file is known
     app.add_routes(server_handlers)    
     fix_app_root()
     # the start banner is the link people open: it names localhost, not
