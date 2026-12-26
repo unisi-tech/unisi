@@ -226,18 +226,21 @@ rows = dbtable.append_rows([
 ```python
 # Dblist syncs any item assignment back to SQLite
 users.rows[0][1] = 'new@example.com'   # updates the cell and the DB
+# (a copy of a row, e.g. list(users.rows[0]), is a plain list: nothing goes to the DB from it)
 
 # Or via update_cell (used internally by the GUI modify handler)
 users.rows.update_cell(delta=0, cell=1, value='new@example.com')
 ```
 
-**Update an entire row via Dbtable**
+**Update an entire row**
 
 ```python
-# assign_row updates the row identified by its ID (last element)
-row = users.rows[0]         # ['Alice', 'alice@.com', 30, True, 1]
-row[2] = 31                 # change age
-dbtable.assign_row(row)     # writes to SQLite
+row = list(users.rows[0])   # a copy: ['Alice', 'alice@.com', 30, True, 1]
+row[1:3] = ['new@example.com', 31]
+users.rows[0] = row         # one write; the last element, the ID, stays as it was
+
+# Or via Dbtable: assign_row updates the row identified by its ID (last element)
+dbtable.assign_row(row)
 ```
 
 **Single-row access from backend code**

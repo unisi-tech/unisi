@@ -29,6 +29,33 @@ def at_iter(iterable, times):
     raise IndexError(f"Iterator has no element at index {times}")
 
 
+class Row(list):
+    """A row of a Dblist: a cell assigned to it goes to the DB, `rows[0][1] = 'x'`. Like any list otherwise; a copy of it is a
+    plain one."""
+    __slots__ = '_rows', '_number'
+
+    def __init__(self, cells, rows, number):
+        super().__init__(cells)
+        self._rows, self._number = rows, number
+
+    def __setitem__(self, cell, value):
+        rows = self._rows
+        number = rows.place(rows.id_of(self), self[-1], self._number)       # those above it may have been deleted since
+        if number is None:
+            raise ValueError(f"The row {list(self)} is not in the table any more")
+        if isinstance(cell, slice):
+            row = list(self)
+            row[cell] = value
+            rows[number] = row
+        else:
+            rows.update_cell(number, range(len(self))[cell], value)
+        self._number = number
+        super().__setitem__(slice(None), rows.row(number))
+
+    def __reduce__(self):
+        return list, (list(self),)
+
+
 class Dblist:
     """
     Lazy paginated proxy-list backed by a Dbtable.
@@ -183,12 +210,20 @@ class Dblist:
         ID of its link (calc_linked_rows) or with the distance (search_within_radius)."""
         return row[min(len(self.dbtable.table_fields), len(row) - 1)]
 
-    def place(self, row_id):
-        """Where the row with this ID is in the list, None if it is not there."""
-        if self.cache is not None:
-            return next((i for i, row in enumerate(self.cache) if self.id_of(row) == row_id), None)
-        index = self.dbtable.index_of_id(row_id)
-        return index if index < len(self) and self.id_of(self[index]) == row_id else None
+    def place(self, row_id=None, last=None, near=None):
+        """Where a row is in the list now, None if it is not there. It is told by its ID, by its last cell -- what a page
+        knows it by -- or by both: a selection may have one row twice, by two links, and two rows at the same distance.
+        *near*: the number it had, most often it is still there."""
+        def same(row):
+            return (row_id is None or self.id_of(row) == row_id) and (last is None or row[-1] == last)
+
+        if near is not None and 0 <= near < len(self) and same(self.row(near)):
+            return near
+        if self.cache is None:
+            index = self.dbtable.index_of_id(last if row_id is None else row_id)
+            return index if index < len(self) and same(self.row(index)) else None
+        places = [i for i, row in enumerate(self.cache) if same(row)]
+        return places[0] if places and (row_id is not None or len(places) == 1) else None
 
     # ------------------------------------------------------------------ #
     #  Element access                                                      #
@@ -198,6 +233,10 @@ class Dblist:
         """Support positive/negative integers and slices."""
         if isinstance(index, slice):
             return [self[i] for i in range(*index.indices(len(self)))]
+        return Row(self.row(index), self, index if index >= 0 else index + len(self))
+
+    def row(self, index: int) -> list:
+        """The row itself, as it is kept here: what is assigned to it does not go to the DB."""
         if self.cache is not None:
             return self.cache[index]
         delta_start, chunk = self.get_delta_chunk(index)
@@ -235,9 +274,8 @@ class Dblist:
                 f"Cannot change row ID: existing={existing_id}, new={value[-1]}. "
                 "Changing the primary key would corrupt the database."
             )
-        chunk[local_idx] = value
         self.dbtable.assign_row(value)
-        update = dict(type="action", update="update", index=index, data=value)
+        update = dict(type="action", update="update", index=index, data=self.row(index))
         dbupdates[self.dbtable.id].append(update)
 
     # ------------------------------------------------------------------ #
@@ -246,15 +284,16 @@ class Dblist:
 
     def __delitem__(self, index):
         """
-        Delete by positive/negative integer or slice.
+        Delete by positive/negative integer or slice, or by several numbers: `del rows[[0, 2, 5]]`.
 
         Critical fix: the DB receives the actual primary key of the row
         (id_of), never the list offset.  Using the offset would silently
         delete the wrong row once the ID sequence has gaps.
         """
-        if isinstance(index, slice):
+        if isinstance(index, slice) or hasattr(index, "__iter__"):
+            numbers = range(len(self))
             # Reverse order keeps smaller indices stable during iteration.
-            for i in sorted(range(*index.indices(len(self))), reverse=True):
+            for i in sorted(numbers[index] if isinstance(index, slice) else {numbers[i] for i in index}, reverse=True):
                 del self[i]
             return
 
@@ -305,6 +344,8 @@ class Dblist:
         delta = cell_index - len(table_fields)
         if delta < 0:
             return True, at_iter(iter(table_fields), cell_index)
+        if delta == 0:
+            raise IndexError(f"Cell {cell_index} is the ID of the row: it does not change")
         delta -= 1  # skip the implicit ID field
         return False, at_iter(iter(self.dbtable.list.link[1]), delta)
 
@@ -319,7 +360,7 @@ class Dblist:
         the column is declared with makes a number of a text or leaves it.
         """
         in_node, field = self.index2node_relation(cell)
-        row = self[delta]
+        row = self.row(delta)
         if cell >= len(row):
             raise IndexError(f"Row {delta} has no cell {cell}: the fields of a link are in the linked rows only")
         if in_node:
@@ -341,7 +382,7 @@ class Dblist:
                 raise ValueError(f"Row with ID {row_id} is not in the table any more")
             return None  # no streaming update in cache-mode
 
-        update = dict(type="action", update="update", index=delta, data=self[delta])
+        update = dict(type="action", update="update", index=delta, data=self.row(delta))
         dbupdates[self.dbtable.id].append(update)
         return update
 
@@ -458,7 +499,7 @@ class Dblist:
         del self[index]
 
     def pop(self, index=-1):
-        value = self[index]
+        value = list(self[index])
         del self[index]
         return value
 

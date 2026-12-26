@@ -9,6 +9,7 @@ Organisation
   TestConstruction        - Dblist.__init__ contract
   TestBasicAccess         - __len__/__getitem__/slicing/__iter__/__str__
   TestSetItem             - __setitem__ and its guards
+  TestRow                 - a cell assigned to a row of the list
   TestDelItem             - __delitem__, incl. the chunk-borrow-on-delete path
   TestFirstPortion        - __getstate__: the rows a table is sent with
   TestRemovePopInsert     - remove()/pop()/insert()
@@ -25,6 +26,8 @@ randomised operation sequences against a reference list and diffing --
 TestChunkingStress is a permanent, deterministic version of that same
 exercise.
 """
+import copy
+import pickle
 import random
 
 import pytest
@@ -203,6 +206,75 @@ class TestSetItem:
 
 
 # ────────────────────────────────────────────────────────────────────────── #
+#  A cell of a row                                                            #
+# ────────────────────────────────────────────────────────────────────────── #
+
+class TestRow:
+    """`rows[0][1] = 'x'` of docs/persistent_tables.md, 3.4"""
+
+    @pytest.fixture
+    def rows(self, table):
+        table.list.extend([["Ann", 30], ["Bob", 25], ["Cid", 41]])
+        return table.list
+
+    def test_regression_a_cell_goes_to_the_db(self, rows, table):
+        """It changed the copy of the row in the memory only, and the next change of the table took it away."""
+        rows[1][0] = "Bobby"
+        for row in rows:
+            row[1] += 1
+        assert table.read_rows() == list(rows) == [["Ann", 31, 1], ["Bobby", 26, 2], ["Cid", 42, 3]]
+
+    def test_the_row_has_what_is_stored(self, rows):
+        row = rows[0]
+        row[1] = "007"
+        assert row == ["Ann", 7, 1]
+
+    def test_several_cells(self, rows, table):
+        rows[-1][:2] = ["Cidney", 42]
+        rows[0][-2] = 31
+        assert table.read_rows() == [["Ann", 31, 1], ["Bob", 25, 2], ["Cidney", 42, 3]]
+
+    def test_the_row_is_found_by_its_id(self, rows, table):
+        cid = rows[2]
+        del rows[0]
+        cid[1] = 42
+        assert table.read_rows() == [["Bob", 25, 2], ["Cid", 42, 3]]
+        del rows[1]
+        with pytest.raises(ValueError):
+            cid[1] = 43
+
+    def test_the_id_does_not_change(self, rows, table):
+        with pytest.raises(IndexError):
+            rows[0][2] = 5
+        with pytest.raises(ValueError):
+            rows[0][1:] = [30, 5]
+        with pytest.raises(IndexError):
+            rows[0][3] = 5
+        assert table.read_rows()[0] == ["Ann", 30, 1]
+
+    def test_of_found_rows(self, rows, table):
+        found = table.search_rows("b")
+        found[0][0] = "Robert"
+        assert found[0] == rows[1] == table.read_row(2) == ["Robert", 25, 2]
+
+    def test_of_two_found_rows_with_the_same_last_cell(self, rows, table):
+        """Two at the same distance: the second is the second after the first has gone, too."""
+        near = Dblist(table, cache=[row + [1.5] for row in table.read_rows()])
+        bob, cid = near[1], near[2]
+        del near[0]
+        bob[0], cid[0] = "Robert", "Cidney"
+        assert [row[:2] for row in near] == [["Robert", 25], ["Cidney", 41]]
+        assert table.read_rows() == [["Robert", 25, 2], ["Cidney", 41, 3]]
+
+    def test_a_copy_is_a_list_as_any_other(self, rows, table):
+        row = rows[0]
+        for other in row[:], list(row), copy.copy(row), copy.deepcopy(row), pickle.loads(pickle.dumps(row)), rows.pop(0):
+            assert type(other) is list and other == ["Ann", 30, 1] and row.index(30) == 1
+            other[0] = "nobody"
+        assert table.read_rows() == [["Bob", 25, 2], ["Cid", 41, 3]]
+
+
+# ────────────────────────────────────────────────────────────────────────── #
 #  __delitem__                                                                #
 # ────────────────────────────────────────────────────────────────────────── #
 
@@ -242,6 +314,18 @@ class TestDelItem:
     def test_out_of_range_raises_index_error(self, db, table):
         with pytest.raises(IndexError):
             del table.list[0]
+
+    def test_regression_several_rows_by_their_numbers(self, db, table):
+        """`del rows[[0, 2, 5]]` of docs/persistent_tables.md, 3.5: it was a TypeError"""
+        table.list.extend([[f"n{i}", i] for i in range(8)])
+        del table.list[[2, 0, 5, 2, -1]]
+        assert [r[0] for r in table.list] == ["n1", "n3", "n4", "n6"]
+        with pytest.raises(IndexError):
+            del table.list[[0, 4]]
+        assert len(table.list) == 4                     # none of them
+        found = table.search_rows("n")
+        del found[(0, 1)]
+        assert [r[0] for r in found] == [r[0] for r in table.read_rows()] == ["n4", "n6"]
 
     def test_borrows_from_next_chunk_when_a_full_chunk_shrinks(self, db):
         """

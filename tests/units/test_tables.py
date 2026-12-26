@@ -12,16 +12,10 @@ User.last_user so Unishare.handle(...) (used for the unconditional `search`
 handler, and for `changed`/`filter` on linked tables) has somewhere real to
 register into.
 
-A note on writing cell values in persistent-table tests: `table.rows[i][j]
-= value` looks like it should work (and silently "succeeds" -- no
-exception), but it only mutates a transient, disconnected snapshot object
-handed back by Dblist.__getitem__ -- it never reaches the database. Real
-cell edits go through accept_cell_value → Dblist.update_cell(), which is
-also what the framework's own `modify` handler calls. All persistent-table
-tests below set cell values via `table.modify(table, {...})` for exactly
-this reason -- using raw indexing would silently produce tests that pass
-today and quietly stop meaning anything the moment a row gets re-fetched
-from the DB (e.g. after any filter/search/delete refresh).
+A note on writing cell values in persistent-table tests: they go through
+accept_cell_value → Dblist.update_cell(), which is what the framework's own
+`modify` handler calls -- `table.modify(table, {...})`. `table.rows[i][j] =
+value` comes to update_cell() too (tests/db_units/test_dbunits.py, TestRow).
 
 Regression tests for the bugs fixed alongside this suite are labelled
 `test_regression_*`:
@@ -826,9 +820,7 @@ class TestAppendPandaRow:
 # ──────────────────────────────────────────────────────────────────────── #
 
 def set_cell(table, delta, cell, value):
-    """Write a cell through the real modify path (Dblist.update_cell), the
-    only way a write actually reaches a persistent table's database -- see
-    the module docstring for why `table.rows[i][j] = value` doesn't."""
+    """Write a cell the way a page does: through `modify` (see the module docstring)."""
     table.modify(table, {'delta': delta, 'cell': cell, 'value': value, 'id': None})
 
 
