@@ -145,6 +145,9 @@ users = Table('Users', id='users')
 | `uuid.UUID` | UUID | String round-trip |
 | `[float, float]` / `(float, float)` | POINT | Geo-spatial point, two REAL columns internally. Excluded from search. See [§11](#11-geo-spatial-fields) |
 
+What a user types in a cell is a text, and it is stored as the column is declared: in a `str` column it stays as it was
+typed (`007`, `+79161234567`, `1e3`), in an `int` or `float` one a number is made of it, if it looks like one.
+
 ### 3.3 Adding rows programmatically
 
 **Single row via Dblist**

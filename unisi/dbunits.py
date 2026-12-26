@@ -315,6 +315,8 @@ class Dblist:
         *id* comes with the message of the client, which puts the number of
         the row there. Whose the cell is the row itself tells: a linked one
         ends with the ID of its link.
+        The list keeps what the DB has stored, not *value* itself: the type
+        the column is declared with makes a number of a text or leaves it.
         """
         in_node, field = self.index2node_relation(cell)
         row = self[delta]
@@ -327,15 +329,18 @@ class Dblist:
             table_id = self.dbtable.list.link[2]
             row_id = row[-1]
 
-        self.dbtable.db.update_row(table_id, row_id, {field: value}, in_node)
+        db = self.dbtable.db
+        db.update_row(table_id, row_id, {field: value}, in_node)
 
         if self.cache is not None:
-            self.cache[delta][cell] = value
+            if not in_node:
+                row[cell] = db.read_cell(table_id, row_id, field)
+            elif stored := self.dbtable.read_row(row_id):
+                row[cell] = stored[cell]
+            else:
+                raise ValueError(f"Row with ID {row_id} is not in the table any more")
             return None  # no streaming update in cache-mode
 
-        delta_start, chunk = self.get_delta_chunk(delta)
-        if chunk is not None:
-            chunk[delta - delta_start][cell] = value
         update = dict(type="action", update="update", index=delta, data=self[delta])
         dbupdates[self.dbtable.id].append(update)
         return update

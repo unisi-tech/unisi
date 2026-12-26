@@ -880,6 +880,29 @@ class TestTablePersistentBasic:
         set_cell(t, 0, 1, '30')
         assert plain(t.rows) == [['Alice', 30.0, new_row[-1]]]
 
+    @pytest.mark.parametrize('typed', ['007', '+79161234567', '1e3', 'nan', '1_000', ' 5 ', ''])
+    def test_regression_a_text_is_stored_as_it_was_typed(self, memdb, fake_user, typed):
+        """All that Python takes for a number became one: '007' was 7.0, a phone lost its plus, 'nan' its value."""
+        t = Table('People', id='People', fields={'name': str})
+        t.rows.extend([['a'], ['b']])
+        set_cell(t, 0, 0, typed)
+        fake_user.handlers[(t, 'search')](t, 'b')
+        set_cell(t, 0, 0, typed)
+        assert [row[0] for row in t.rows] == [typed]
+        assert [row[0] for row in t.rows.dbtable.list] == [row[0] for row in t.rows.dbtable.read_rows()] == [typed] * 2
+
+    def test_a_number_goes_to_a_column_of_numbers(self, memdb, fake_user):
+        t = Table('People', id='People', fields={'age': int, 'size': float, 'fit': bool})
+        t.append(t, '')
+        for cell, typed in enumerate(['12', '1.50', True]):
+            set_cell(t, 0, cell, typed)
+        assert t.rows[0] == [12, 1.5, True, 1] and [type(v) for v in t.rows[0]] == [int, float, bool, int]
+        fake_user.handlers[(t, 'search')](t, '12')
+        message = {'delta': 0, 'cell': 0, 'value': '007'}
+        t.modify(t, message)
+        assert t.rows[0][0] == 7 and type(t.rows[0][0]) is int
+        assert message['value'] == 7                    # what a handler of the app goes on with
+
     def test_delete_removes_the_persisted_row(self, memdb):
         t = Table('People', id='People', fields={'name': str})
         t.append(t, '')
@@ -1289,6 +1312,17 @@ class TestTableLinkedManyToMany:
         appended = [list(row) for row in orders.rows]
         orders.__link_table_selection_changed__(users, 1)
         assert appended == [list(row) for row in orders.rows]
+
+    def test_a_field_of_the_link_is_stored_as_it_is_declared(self, memdb):
+        users = make_users(memdb, ['Alice'])
+        orders = Table('Orders', id='Orders', fields={'item': str}, link=[users, {'qty': int, 'code': str}])
+        users.value = 0
+        orders.__link_table_selection_changed__(users, 0)
+        orders.append(orders, '')
+        set_cell(orders, 0, 2, '007')
+        set_cell(orders, 0, 3, '007')
+        assert orders.rows[0] == [None, 1, 7, '007', 1]
+        assert memdb.qlist('SELECT qty, code FROM Orders2Users') == [[7, '007']]
 
     def test_append_with_no_master_selected_creates_no_link(self, memdb):
         users = make_users(memdb, ['Alice'])

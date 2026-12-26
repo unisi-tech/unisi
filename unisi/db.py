@@ -888,6 +888,12 @@ class Database:
             dbtable._bump_version()
         return ok
 
+    def read_cell(self, table_id: str, row_id: int, field: str):
+        """One field as it is stored. For a junction table: it has no Dbtable (Dbtable.read_row, get)."""
+        rows = self.qlist(f"SELECT [{field}] FROM [{table_id}] WHERE ID = ?", (row_id,))
+        types = self.get_table_fields(table_id) or {}
+        return _convert_value(rows[0][0], types.get(field, "")) if rows else None
+
     # ── query helpers ────────────────────────────────────────────────────── #
 
     def qlist(
@@ -1043,6 +1049,14 @@ class Dbtable:
             (*params, lim, skip),
         )
         return [self._row_to_list(r) for r in cur.fetchall()] if cur else []
+
+    def read_row(self, row_id: int) -> list | None:
+        """The row with this ID as it is in the DB now, None if there is no such row."""
+        cur = self.db.execute(
+            f"SELECT {self._select_cols()} FROM [{self.id}] WHERE ID = ?", (row_id,)
+        )
+        raw = cur.fetchone() if cur else None
+        return self._row_to_list(raw) if raw else None
 
     def index_of_id(self, row_id: int) -> int:
         """0-based position of the row with this ID under the table's
@@ -1309,15 +1323,9 @@ class Dbtable:
             cur = self.db.execute(f"INSERT INTO [{self.id}] DEFAULT VALUES")
         if cur is None:
             return None
-        new_id = cur.lastrowid
         self.length += 1
         self._bump_version()
-
-        read_cur = self.db.execute(
-            f"SELECT {self._select_cols()} FROM [{self.id}] WHERE ID = ?", (new_id,)
-        )
-        raw = read_cur.fetchone() if read_cur else None
-        return self._row_to_list(raw) if raw else None
+        return self.read_row(cur.lastrowid)
 
     def append_rows(self, rows: list) -> list[list]:
         """
@@ -1490,14 +1498,6 @@ class Dbtable:
             result[name] = row[len(self.node_columns) + 1 + i]
         return result
 
-    def _raw_to_dict(self, raw) -> dict:
-        """Shared by get()/find_one(): a fetchone() row -> row_to_dict(),
-        going through the same logical-column machinery (_row_to_list) as
-        every other public read path, so a POINT field comes back as one
-        [lng, lat] entry here exactly like it does from self.list/
-        search_rows/etc."""
-        return self.row_to_dict(self._row_to_list(raw))
-
     def get(self, row_id: int) -> dict | None:
         """
         Fetch one row by ID, fresh from the database -- never from a
@@ -1511,11 +1511,8 @@ class Dbtable:
         knows the ID of -- e.g. a webhook handler re-checking a status
         flag another request may just have written.
         """
-        cur = self.db.execute(
-            f"SELECT {self._select_cols()} FROM [{self.id}] WHERE ID = ?", (row_id,)
-        )
-        raw = cur.fetchone() if cur else None
-        return self._raw_to_dict(raw) if raw is not None else None
+        row = self.read_row(row_id)
+        return None if row is None else self.row_to_dict(row)
 
     def find_one(self, **field_equals) -> dict | None:
         """
@@ -1540,7 +1537,7 @@ class Dbtable:
             tuple(field_equals.values()),
         )
         raw = cur.fetchone() if cur else None
-        return self._raw_to_dict(raw) if raw is not None else None
+        return self.row_to_dict(self._row_to_list(raw)) if raw is not None else None
 
     def update(self, row_id: int, fields: dict) -> dict | None:
         """

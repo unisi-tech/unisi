@@ -191,17 +191,18 @@ def get_chunk(obj, start_index):
 
 def accept_cell_value(table, dval: dict):            
     value = dval['value']
+    if hasattr(table,'id'):
+        # as it was typed: a number is made of it in a column of numbers, '007' in a column of texts stays '007'
+        if update := table.rows.update_cell(**dval):
+            update['exclude'] = True       
+        dval['value'] = table.rows[dval['delta']][dval['cell']]
+        return
     if not isinstance(value, bool):
         try:
             value = float(value)        
         except:
             pass            
-    if hasattr(table,'id'):
-        dval['value'] = value
-        if update := table.rows.update_cell(**dval):
-            update['exclude'] = True       
-    else:        
-        set_cell(table.rows[dval['delta']], dval['cell'], value)
+    set_cell(table.rows[dval['delta']], dval['cell'], value)
             
 def delete_table_row(table, value):    
     if value is not None and value != []:
