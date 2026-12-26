@@ -60,6 +60,7 @@ import re
 import shutil
 import sqlite3
 import uuid
+from contextlib import contextmanager
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
@@ -551,6 +552,7 @@ class Database:
         self.tables: dict[str, "Dbtable"] = {}
         self.dbpath = dbpath
         self.message_logger = message_logger
+        self._together = 0      # statements wait for one commit (one_commit)
 
         os.makedirs(os.path.dirname(os.path.abspath(dbpath)), exist_ok=True)
 
@@ -593,7 +595,8 @@ class Database:
         try:
             cur = self._conn.cursor()
             cur.execute(query, params)
-            self._conn.commit()
+            if not self._together:
+                self._conn.commit()
             return cur
         except sqlite3.Error as e:
             if not ignore_exception:
@@ -606,12 +609,26 @@ class Database:
         try:
             cur = self._conn.cursor()
             cur.executemany(query, params_seq)
-            self._conn.commit()
+            if not self._together:
+                self._conn.commit()
             return cur
         except sqlite3.Error as e:
             if not ignore_exception:
                 self.message_logger(f"SQL Error (executemany): {e}\nQuery: {query}")
             return None
+
+    @contextmanager
+    def one_commit(self):
+        """The statements inside go to the disk together, at the end: a commit takes 5 - 10 ms, and there may be one for each of
+        thousands of rows. What one of them has done stays when another fails, as without it."""
+        with rows_lock:
+            self._together += 1
+            try:
+                yield
+            finally:
+                self._together -= 1
+                if not self._together:
+                    self._conn.commit()
 
     @staticmethod
     def delete(dir_path: str) -> None:
@@ -1744,12 +1761,18 @@ class Dbtable:
         tnode_id: int,
         link_index_name: str = None,
     ) -> list:
-        return [
-            self.add_link(
-                sid, link_table, tnode_id, link_index_name=link_index_name
-            )
-            for sid in snode_ids
-        ]
+        with self.db.one_commit():
+            return [
+                self.add_link(
+                    sid, link_table, tnode_id, link_index_name=link_index_name
+                )
+                for sid in snode_ids
+            ]
+
+    def linked_ids(self, index_name: str, source_ids: list, link_node_id: int) -> set:
+        """Which of the rows with the IDs *source_ids* are linked to the row *link_node_id* of the other table."""
+        return {row_id for row_id, in self.db.qlist(f"SELECT src_id FROM [{index_name}] WHERE src_id IN {IDS} AND tgt_id = ?",
+            (json.dumps(source_ids), link_node_id)) or []}
 
     def delete_link(
         self, link_table_id: str, link_id: int, index_name: str = None

@@ -286,9 +286,13 @@ def delete_table_row(table, value):
             if not isinstance(value, list):                                
                 value = [value]
             if rel_name is None:
-                # many-to-one: clear link_id on the row
-                for index in value:
-                    set_link(table.rows, index, None)
+                # many-to-one: clear link_id on the row (by its ID: the linked rows are read again)
+                dbtable = table.rows.dbtable
+                ids = [table.rows.id_of(table.rows.row(index)) for index in value]
+                with dbtable.db.one_commit():
+                    for row_id in ids:
+                        if not dbtable.clear_fk(row_id):
+                            raise ValueError(f"The database has not taken the link away from the row with ID {row_id}")
                 table.__link_table_selection_changed__(link_table, link_table.value)
             else:
                 # many-to-many: delete junction rows
@@ -411,20 +415,16 @@ class Table(Unit):
                         link_rows.link = link
                         self.rows = link_rows
                     else: 
-                        # link_rows[i][-1] is each linked row's DB *id*
-                        # (calc_linked_rows/calc_linked_rows_fk both append
-                        # it last) - but self.value indexes by *position* in
-                        # the unfiltered list assigned below (matching
-                        # Dblist/iiid elsewhere), and id == position only for
-                        # a table that's never had a row deleted. Translate
-                        # through index_of_id rather than assuming the two
-                        # coincide.
-                        dbtable = self.rows.dbtable
-                        self.value = [dbtable.index_of_id(link_rows[i][-1]) for i in range(len(link_rows))]
+                        # The linked rows are told by their IDs, which are the last cells, and self.value is the numbers of the
+                        # rows in the list that is shown: all of them, or those that a search has found
+                        dbtable, ids = self.rows.dbtable, {row[-1] for row in link_rows}
                         if self.search:
-                            self.rows = self.rows.dbtable.search_rows(self.search)
-                        elif self.rows.cache is not None:
-                            self.rows = self.rows.dbtable.list
+                            self.rows = dbtable.search_rows(self.search)
+                            self.value = [number for number, row in enumerate(self.rows) if row[-1] in ids]
+                        else:
+                            if self.rows.cache is not None:
+                                self.rows = dbtable.list
+                            self.value = [number for number, _ in dbtable.places_of(ids)]
                     if not init:
                         master_table.accept(val)              
                         return self     
@@ -448,10 +448,11 @@ class Table(Unit):
                                     master_id = link_table.rows[link_table.value][-1]
                                     actual = set(new_value if isinstance(new_value, list) else [] if new_value is None else [new_value])
                                     old = set(self.value if isinstance(self.value, list) else ([] if self.value is None else [self.value]))
-                                    for idx in actual - old:
-                                        set_link(self.rows, idx, master_id)
-                                    for idx in old - actual:
-                                        set_link(self.rows, idx, None)
+                                    with self.rows.dbtable.db.one_commit():
+                                        for idx in actual - old:
+                                            set_link(self.rows, idx, master_id)
+                                        for idx in old - actual:
+                                            set_link(self.rows, idx, None)
                                 else:
                                     actual = set(new_value if isinstance(new_value, list) else [] if new_value is None else [new_value])
                                     old = set(self.value if isinstance(self.value, list) else ([] if self.value is None else [self.value]))                        
@@ -462,15 +463,18 @@ class Table(Unit):
                                         self.rows.dbtable.delete_links(link_table.id, master_id, deselected_ids, index_name=rel_name)
                                     selected = actual - old
                                     if selected:
-                                        selected_ids = [self.rows[idx][-1] for idx in selected]
-                                        self.rows.dbtable.add_links(link_table.id, selected_ids, master_id, link_index_name=rel_name)
+                                        # (another user may have linked some of them since)
+                                        dbtable, ids = self.rows.dbtable, [self.rows[idx][-1] for idx in selected]
+                                        there = dbtable.linked_ids(rel_name, ids, master_id)
+                                        dbtable.add_links(link_table.id, [row_id for row_id in ids if row_id not in there], master_id,
+                                            link_index_name=rel_name)
                             else:
                                 return Warning('The linked table is not in edit mode', self)
                     return self.accept(new_value)    
             @Unishare.handle(self,'search')
             def search_changed(table, value):
                 table.search = value
-                if has_link:
+                if has_link:        # (what is selected then are the linked rows)
                     link_table_selection_changed(link_table, link_table.value, True)
                 else:
                     dbtable = table.rows.dbtable
@@ -479,7 +483,7 @@ class Table(Unit):
                     else:
                         dbtable.read_again()
                         table.rows = dbtable.list
-                table.clean_selection()
+                    table.clean_selection()
                 return table
             self.calc_headers()                                
                     
