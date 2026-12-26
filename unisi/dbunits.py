@@ -360,6 +360,12 @@ class Dblist:
     #  Cell-level update (graph / relation support)                        #
     # ------------------------------------------------------------------ #
 
+    @property
+    def relation(self):
+        """The link of the rows, tables.py sets it: (the other table, the fields of the link, its table in the DB). That of the
+        linked rows is their own: on another screen the same table may be linked to another one."""
+        return getattr(self, "link", None) or self.dbtable.list.link
+
     def index2node_relation(self, cell_index: int):
         """Map a column index to ``(is_node_field, field_name)``."""
         table_fields = self.dbtable.table_fields
@@ -369,7 +375,7 @@ class Dblist:
         if delta == 0:
             raise IndexError(f"Cell {cell_index} is the ID of the row: it does not change")
         delta -= 1  # skip the implicit ID field
-        return False, at_iter(iter(self.dbtable.list.link[1]), delta)
+        return False, at_iter(iter(self.relation[1]), delta)
 
     @locked
     def update_cell(self, delta: int, cell: int, value, id=None) -> dict | None:
@@ -397,7 +403,7 @@ class Dblist:
             whole.update_cell(place, cell, value)
             stored = whole.row(place)[cell]
         else:
-            link_table = self.dbtable.list.link[2]
+            link_table = self.relation[2]
             if not db.update_row(link_table, row[-1], {field: value}, in_node):
                 raise ValueError(f"The database has not taken what was written to the row {delta}")
             stored = db.read_cell(link_table, row[-1], field)

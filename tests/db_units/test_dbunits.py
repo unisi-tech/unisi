@@ -810,12 +810,9 @@ class TestUpdateCell:
         link_id = link[-1]
 
         linked = orders.calc_linked_rows(relname, [u[-1]], "Users", include_rels=True)
-        # index2node_relation() always reads self.dbtable.list.link (the
-        # canonical live Dblist), regardless of which Dblist update_cell()
-        # is actually called on -- tables.py sets it there once at Table
-        # construction time and every calc_linked_rows() result shares the
-        # same underlying dbtable, so this is where it belongs, not on
-        # `linked` itself.
+        # `linked` has no link of its own, as tables.py gives one to the
+        # rows it shows: that of the canonical live Dblist is taken, which
+        # tables.py sets at Table construction time.
         orders.list.link = (None, ["qty"], relname)
         assert linked[0] == ["Widget", o[-1], 3, link_id]
 

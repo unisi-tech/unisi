@@ -210,7 +210,7 @@ def set_link(rows, index, master_id):
 def delete_table_row(table, value):    
     if value is not None and value != []:
         if hasattr(table, 'link') and table.filter:
-            link_table, rel_props, rel_name = table.rows.link
+            link_table, _, rel_name = table._link
             if not isinstance(value, list):                                
                 value = [value]
             if rel_name is None:
@@ -237,7 +237,7 @@ def append_table_row(table, search_str = ''):
     ''' append has to return new row, value is the search string value in the table'''    
     if getattr(table,'id', None):          
         dbtable, new_row = table.rows.dbtable, {}
-        link_table, _, rel_name = table.rows.link if hasattr(table, 'link') and table.filter else (None, None, None)
+        link_table, _, rel_name = table._link if hasattr(table, 'link') and table.filter else (None, None, None)
         master = link_table.selected_list[:1] if link_table else []
         if master:
             master_id = link_table.rows[master[0]][-1]
@@ -307,14 +307,17 @@ class Table(Unit):
                     # ── Many-to-one: FK column link_id in this table ──────
                     self.rows.dbtable.setup_fk(link_table.id)
                     rel_fields = {}
-                    self.rows.dbtable.link_info = link_table, [], None
+                    link = link_table, [], None
                 else:
                     # ── Many-to-many: junction table ──────────────────────
                     rel_name, rel_fields = self.rows.dbtable.setup_junction(
                         link_table.id, prop_types, rel_name or None)
-                    self.rows.dbtable.link_info = link_table, list(prop_types.keys()), rel_name
+                    link = link_table, list(prop_types.keys()), rel_name
 
-                self.rows.link = self.rows.dbtable.link_info
+                # The table it is linked to, whose selection it follows, is that of its own session. The one in the list of the
+                # rows, which all sessions have, is of the session that has come last.
+                self._link = link
+                self.rows.link = self.rows.dbtable.link_info = link
                 self.link = rel_fields
                 
                 @Unishare.handle(link_table,'changed')
@@ -330,7 +333,7 @@ class Table(Unit):
                         link_rows = Dblist(self.rows.dbtable, cache = [])
                     if self.filter:                    
                         self.clean_selection()
-                        link_rows.link = self.rows.dbtable.link_info
+                        link_rows.link = link
                         self.rows = link_rows
                     else: 
                         # link_rows[i][-1] is each linked row's DB *id*
