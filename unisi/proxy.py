@@ -76,7 +76,7 @@ class Proxy:
         self.screens = {}
         self.dialog = None
         self.event = None
-        self.request(None)
+        self.receive()          # the screen
 
     # ──────────────────────────────────────────────
     # Connection lifecycle
@@ -103,8 +103,7 @@ class Proxy:
         """
         if name not in self.screen_menu:
             return False
-        mtype = self.request(ArgObject(path=['root'], value=name))
-        return mtype == Event.screen
+        return self.interact(ArgObject(path=['root'], value=name)) == Event.screen
 
     # ──────────────────────────────────────────────
     # Internal block/element traversal helpers
@@ -482,12 +481,22 @@ class Proxy:
         return self.event
 
     def request(self, message):
-        """Send *message* (or None to only receive), parse and process response."""
+        """
+        Send *message* (or None to only receive) and process what comes, up to the answer to it.
+
+        What the server sends by itself -- what others have changed, a message of background work: it is marked with
+        `push` (docs/protocol.md, 2) -- changes the screen, the dialog here, and is no answer. A progress is given
+        back all the same: interact() shows it and goes on waiting.
+        """
         if message:
             self.conn.send(toJson(message))
-        raw = self.conn.recv()
-        data = json.loads(raw)
-        return self.process(data)
+        while not self.receive() & Event.progress and self.message and self.message.get('push'):
+            pass
+        return self.event
+
+    def receive(self):
+        """Process the message that comes next, whatever it is."""
+        return self.process(json.loads(self.conn.recv()))
 
     # ──────────────────────────────────────────────
     # Dialog

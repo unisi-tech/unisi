@@ -692,6 +692,39 @@ class TestInteract:
         assert p.element('Status')['value'] == 'half'  # tick's update was applied
 
 
+class TestPushed:
+    """A message with `push` answers nothing: the server has sent it by itself (docs/protocol.md, 2)."""
+
+    def test_the_answer_is_what_comes_after_them(self, fake_conn):
+        status = Edit('Status', '')
+        block = Block('Block 1', status, Button('Go'))
+        p = make_proxy(fake_conn, screen_dict('Main', [block]))
+        status.value = 'busy'
+        for message in ({**real_update_message(status, blocks=[block]), 'push': True},
+                        {'type': 'action', 'update': 'delete', 'index': 1, 'path': ['T', 'Block 1'], 'push': True},
+                        {'type': 'info', 'value': 'by the way', 'updates': [], 'push': True}, None):
+            fake_conn.queue_message(message)
+        assert p.command('Go') == Event.none and p.message is None
+        assert p.element('Status')['value'] == 'busy'
+
+    def test_a_progress_is_seen_on_the_way(self, fake_conn):
+        p = make_proxy(fake_conn, screen_dict('Main', [Block('Block 1', Button('Go'))]))
+        for type, value, more in (('progress', 'half', {'push': True}), ('info', 'by the way', {'push': True}),
+                                  ('progress', 'done', {'push': True}), ('info', 'the answer', {})):
+            fake_conn.queue_message({'type': type, 'value': value, 'updates': [], **more})
+        ticks = []
+        event = p.interact(p.make_message('Go'), lambda proxy: ticks.append(proxy.message['value']))
+        assert ticks == ['half', 'done'] and event == Event.message and p.message['value'] == 'the answer'
+
+    def test_the_first_screen_is_pushed_and_the_next_one_is_an_answer(self, fake_conn):
+        menu = [['Main', None], ['Other', None]]
+        p = make_proxy(fake_conn, {**screen_dict('Main', menu=menu), 'push': True})
+        assert p.screen['name'] == 'Main'
+        fake_conn.queue_message({'type': 'progress', 'value': 'loading', 'updates': [], 'push': True})
+        fake_conn.queue_message(screen_dict('Other', menu=menu))
+        assert p.set_screen('Other') and p.screen['name'] == 'Other'
+
+
 # =============================================================================
 # Dialog: dialog_commands / dialog_responce
 # =============================================================================

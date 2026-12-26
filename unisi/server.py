@@ -12,6 +12,7 @@ from .db import db
 from .admin import AdminUser, ADMIN_PAGE, admin_enabled, is_admin_message, open_for
 from .sessions import client_id, open_session, session_registry
 from .mcp import handler as mcp_handler
+from .page import Page
 import traceback, json, secrets, string, os
 from urllib.parse import parse_qs
 import config
@@ -328,54 +329,40 @@ async def websocket_handler(request):
     if not user:
         await ws.send_str(toJson(status))
     else:
-        async def send(res, persist=True):
-            prepared = res
-            try:
-                if type(res) != str:
-                    prepared = user.prepare_result(res, persist=persist)
-                    res = toJson(prepared)
-            except Exception as e:  # an answer that can not be made is an error too: the page waits for one
-                if res is user.active_dialog:
-                    user.close_dialog(res)          # it is not open: the page has not got it
-                prepared = user.failure('The answer can not be sent', e)
-                res = toJson(prepared)
-            try:
-                await ws.send_str(res)
-            except Exception:
-                pass                # the page is gone
-            return prepared
+        page = Page(ws, user)
 
         async def switch(new_user):
             """The admin panel moves this connection to another user: a session it loads, or
             nothing but the panel when the session of the administrator is deleted (admin.py)."""
             nonlocal user
             old, user = user, new_user
-            user.send, user.ws, user.switch, user.admin_ok = send, ws, switch, old.admin_ok
+            page.user = user
+            user.send, user.ws, user.switch, user.admin_ok = page.send, ws, switch, old.admin_ok
 
             async def detached(res, persist=True):
                 """what the previous user still does (a long task) must not reach the page that shows another one"""
             old.send = detached
             await old.delete()
-            await send(True)
+            await page.send(True)
             await send_open()
 
         async def send_open():
             """after the screen (it closes a progress window): the progress windows and the dialog open in
             the session -- the page comes while they are shown by its other views, or were by a page that has gone"""
             for msg in user.progress_messages():
-                await send(msg, persist=False)
+                await page.send(msg, persist=False)
             if user.active_dialog:
-                await send(user.active_dialog, persist=False)
+                await page.send(user.active_dialog, persist=False)
 
-        user.send = send         
+        user.send = page.send
         user.ws = ws    # the admin panel disconnects the users of a deleted session
         user.switch = switch
 
-        await send(True if status else empty_app) 
+        await page.send(True if status else empty_app)
         if status:
             await send_open()
         if isinstance(user, AdminUser): # the page /admin shows the panel at once
-            await send(await open_for(user))
+            await page.send(await open_for(user))
         try:
             async for msg in ws:
                 if msg.type == WSMsgType.TEXT:
@@ -428,7 +415,7 @@ async def websocket_handler(request):
                         # commands: a page that comes to the session from now on must not get it
                         user.request_answered()
                         units = user.session_changes()      # the handler's side effects, wherever they were registered
-                        prepared = await send(result)
+                        prepared = await page.send(result, answer=True)
                         try:
                             if message and not private:
                                 if recorder.record_file:

@@ -143,17 +143,17 @@ class User(ModulesMixin, UserPersistMixin):
         screen = self.screen_module
         prepared = self.prepare_result(message, persist=persist) if type(message) != str else message
         same_screen_payload = prepared if type(prepared) == str else toJson(prepared)
-
-        async def deliver(user):
+        sent = []       # each is given to its page now: until it goes nothing that is newer may go there
+        for user in self.reflections:
             if user is self:
-                return
+                continue
             if user.screen_module is screen:
                 if isinstance(message, Dialog):
                     user.active_dialog = message    # it is open there too: a command in any of the pages answers it
                 if config.screens and getattr(prepared, 'type', None) == 'screen':     # with the menu of that view
-                    await user.send(Redesign if prepared.reload else True, persist=False)
+                    sent.append(user.send(Redesign if prepared.reload else True, persist=False))
                 else:
-                    await user.send(same_screen_payload)
+                    sent.append(user.send(same_screen_payload))
             elif isinstance(prepared, Message):
                 # Different screen, but a unit can be shared (embedded) by more
                 # than one screen -- re-resolve paths against THIS recipient's
@@ -167,9 +167,8 @@ class User(ModulesMixin, UserPersistMixin):
                     if hasattr(prepared, attr):
                         setattr(retargeted, attr, getattr(prepared, attr))
                 if retargeted.updates or retargeted.type == 'progress':
-                    await user.send(toJson(retargeted))
-
-        await asyncio.gather(*(deliver(user) for user in self.reflections))
+                    sent.append(user.send(toJson(retargeted)))
+        await asyncio.gather(*sent)
 
     def session_changes(self) -> list:
         """The units changed so far in the session, gathered on this view, which answers now: a unit tells the view
@@ -619,6 +618,7 @@ class User(ModulesMixin, UserPersistMixin):
             return raw      # a page closes its dialog without applying updates: what has changed so far goes with the answer
         if persist:
             self.sync_keyed_persist()
+        carries = True
         persist_units = self._pending_persist_units | self.changed_units | self.touched_units
         reload_screen = self.screen_changed
         if raw is True or raw == Redesign or reload_screen:
@@ -651,7 +651,8 @@ class User(ModulesMixin, UserPersistMixin):
                         raise TypeError(f'A handler has returned {strange[0]!r} in a list of units')
                     self.changed_units.update(raw)
                     raw = Message(*self.sorted_changed_units, user = self)
-                case _: ...
+                case _:     # a dialog: what has changed goes with the next message
+                    carries = False
         if persist:
             try:
                 self._save_persist_if_needed(persist_units)
@@ -660,7 +661,8 @@ class User(ModulesMixin, UserPersistMixin):
             self._pending_persist_units = set()
         else:
             self._pending_persist_units = persist_units
-        self.changed_units.clear()
+        if carries:
+            self.changed_units.clear()
         self.touched_units.clear()
         return raw
 

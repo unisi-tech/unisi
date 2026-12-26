@@ -43,6 +43,21 @@ Every message in both directions is JSON — no exceptions. A single
 order as a batch — the client can coalesce several changes (e.g. multiple
 fields losing focus at once) into one WebSocket frame.
 
+**An answer or not.** Each message of the client gets exactly one answer (a
+batch is one message, `["close"]` gets none), in the order they were sent in.
+Everything else the server sends carries `"push": true` at the top level: the
+first screen with the `progress` windows and the `dialog` open in the session,
+`progress`, a `dialog` and a message of background work (`user.dialog`,
+`user.send`), what the other pages of the session have done, the `action`
+messages. An answer never has it, and `null` is always an answer. So a client
+that counts the answers knows what the server has not come to yet: a unit that
+comes with an earlier answer or with a push may be older than what the user has
+typed since. Messages come in the order in which they were made.
+
+```json
+{"push": true, "type": "info", "value": "Rendering is over", "updates": []}
+```
+
 A Python value JSON has no form for goes as the nearest one: `NaN`, an
 infinity and a function are `null`; a `Decimal`, a `UUID`, a path and a date
 are strings; a tuple, a set, a numpy array and a pandas column are arrays; an
