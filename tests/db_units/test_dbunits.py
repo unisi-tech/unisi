@@ -15,10 +15,14 @@ Organisation
   TestRemovePopInsert     - remove()/pop()/insert()
   TestSelection           - a list with a cache: found rows, rows near a point
   TestAppendExtend        - append()/extend(), incl. chunk-boundary regressions
-  TestDirectDbtableBypass - self-healing when Dbtable is mutated directly
+  TestDirectDbtableBypass - what Dbtable changes itself, the list has too
   TestUpdateCell          - update_cell() for node fields and relation fields
+  TestTell                - those who show the rows are told of each change
+  TestTellOfDbtable       - of those made by the methods of Dbtable as well
   TestChunkingStress      - randomised sequences of mutations vs. a plain
                              Python list reference model
+  TestMirrorStress        - the same with one who shows the rows and knows
+                             of them only what is told
 
 Regression tests are marked "Regression:" in their docstring. Several of
 these were found empirically (not from reading the code) by running
@@ -29,10 +33,13 @@ exercise.
 import copy
 import pickle
 import random
+import sys
+import threading
 
 import pytest
 
-from unisi.dbunits import Dblist, at_iter
+from unisi.dbunits import Dblist, at_iter, rows_lock
+from unisi.tables import Table
 
 
 class Viewer:
@@ -40,6 +47,9 @@ class Viewer:
     def __init__(self, rows):
         self.told, self.changes, self.lost = [], [], False
         rows.viewers.add(self)
+
+    def lose(self):
+        self.lost = True
 
     def tell(self, change, key, cell):
         self.told.append((change["update"], change["index"], key, cell))
@@ -620,14 +630,10 @@ class TestAppendExtend:
 
 class TestDirectDbtableBypass:
     """
-    Dbtable.append_row/append_rows/delete_row/delete_rows/clear are public
-    methods that a bulk-loading script might call directly instead of going
-    through table.list. Dblist detects this via Dbtable._version (bumped by
-    each of those methods, AND -- since the regression tests below -- by
-    Database.update_row() too, whether called directly or via Dbtable.
-    assign_row()/Dblist.update_cell(), both of which route through it) and
-    drops its stale chunk cache the next time it needs to decide whether
-    that cache can be trusted -- see Dblist._sync_cache()'s docstring.
+    Dbtable.append_row/append_rows/delete_row/delete_rows/clear, assign_row
+    and Database.update_row are public methods that a bulk-loading script
+    might call directly instead of going through table.list. They go through
+    it now, and the regression tests below are of the time when they did not.
     """
 
     def test_regression_direct_append_row_does_not_crash_dblist(self, db):
@@ -927,24 +933,209 @@ class TestTell:
         rows[3] = ["y", 3, 4]
         assert (rows[12][0], rows[22][1], rows[3][0]) == ("x", 5, "y") and len(list(rows)) == 25 and reads == []
 
-    def test_a_change_past_the_list_makes_the_numbers_of_others_worthless(self, rows):
-        viewer = Viewer(rows)
-        rows.dbtable.delete_row(2)
-        assert rows[1][0] == "n2" and viewer.lost and viewer.told == []
-
-    def test_reading_the_same_from_the_database_again_is_no_change(self, rows, db):
-        viewer = Viewer(rows)
-        rows.dbtable.init_list()
+    @pytest.mark.parametrize("again", ["init_list", "read_again"])
+    def test_reading_the_same_from_the_database_again_is_no_change(self, rows, db, again):
+        viewer, again = Viewer(rows), getattr(rows.dbtable, again)
+        again()
         assert not viewer.lost
         db.execute("DELETE FROM T WHERE ID = 20")
-        rows.dbtable.init_list()
+        assert len(rows) == 25
+        again()
         assert viewer.lost and len(rows) == 24
+
+    def test_after_a_statement_of_the_app_the_rows_beyond_the_first_portion_are_read_again_too(self, rows, db):
+        rows[20]
+        db.execute("UPDATE T SET name = 'other' WHERE ID = 21")
+        viewer = Viewer(rows)
+        rows.dbtable.init_list()
+        assert viewer.lost and rows[20][0] == "other"
+        viewer.lost = False
+        rows.dbtable.read_again()                       # as an empty search does, each time: not all get the table for that
+        assert not viewer.lost
+        db.execute("UPDATE T SET name = 'one more' WHERE ID = 1")
+        rows.dbtable.update(21, {"n": 1})               # the portions are read when they are needed: not one is there now
+        viewer.lost = False
+        rows.dbtable.read_again()
+        assert not viewer.lost
+        rows.dbtable.update(21, {"n": 1})
+        rows.dbtable.init_list()
+        assert viewer.lost
 
     def test_regression_the_rows_read_before_a_link_have_its_cell(self, rows, db):
         """The ID stood in its place, in the first portion."""
         db.create_table("Masters", {"name": "TEXT"})
         rows.dbtable.setup_fk("Masters")
         assert rows[0] == ["n0", 0, None, 1] and rows[20] == ["n20", 20, None, 21]
+
+
+class Selected:
+    """A table in which some of the rows are selected, by their numbers."""
+    move_selected = Table.move_selected
+
+    def __init__(self, rows, value):
+        self.rows, self.value = rows, value
+        rows.units.add(self)
+
+
+class TestTellOfDbtable:
+    """What is changed by the ID of a row -- by a web hook, a timer, a script: the pages did not get it."""
+
+    @pytest.fixture
+    def table(self, db):
+        table = db.create_table("T", {"name": "TEXT", "n": "INTEGER"}, limit=10)
+        table.append_rows([[f"n{i}", i] for i in range(25)])
+        table.delete_row(3)                             # a number is not an ID now: n2 is gone, n3 is the row 2 with the ID 4
+        return table
+
+    @pytest.fixture
+    def viewer(self, table):
+        return Viewer(table.list)
+
+    def test_append_row(self, table, viewer):
+        row = table.append_row({"name": "new"})
+        assert row == ["new", None, 26] == table.list[24] and table.length == 25
+        assert viewer.changes == [{"type": "action", "update": "add", "index": 24, "data": row}]
+        assert viewer.told == [("add", 24, 26, None)]
+
+    def test_append_rows(self, table, viewer):
+        rows = table.append_rows([[f"more{i}", i] for i in range(12)])
+        assert [row[-1] for row in rows] == list(range(26, 38)) and rows[0] == ["more0", 0, 26]
+        change, = viewer.changes
+        assert (change["update"], change["index"], change["length"]) == ("updates", 20, 36) and change["data"] == table.list[20:30]
+
+    @pytest.mark.parametrize("write", [lambda t: t.update(4, {"n": "7"}), lambda t: t.update("4", {"n": 7}),
+                                       lambda t: t.assign_row(["n3", 7, 4]), lambda t: t.db.update_row("T", 4, {"n": 7})])
+    def test_update(self, table, viewer, write):
+        assert write(table) in (True, {"name": "n3", "n": 7, "id": 4})
+        assert viewer.told == [("update", 2, 4, None)] and viewer.changes[0]["data"] == ["n3", 7, 4] == table.list[2]
+
+    def test_a_link(self, table, db):
+        db.create_table("Masters", {"name": "TEXT"}).append_row(["Ann"])
+        table.setup_fk("Masters")
+        table.list[0]
+        viewer = Viewer(table.list)
+        assert table.set_fk(4, 1) and table.clear_fk(4)
+        assert viewer.told == [("update", 2, 4, None)] * 2 and [change["data"][2] for change in viewer.changes] == [1, None]
+
+    def test_delete(self, table, viewer):
+        assert table.delete_row(4) and table.delete_rows([25, 1, 7, 999, 7])
+        assert viewer.told == [("delete", 2, 4, None), ("delete", 22, 25, None), ("delete", 4, 7, None), ("delete", 0, 1, None)]
+        assert [row[-1] for row in table.list] == [2, 5, 6, *range(8, 25)]
+
+    def test_clear(self, table, viewer):
+        assert table.clear() is True
+        assert viewer.changes == [{"type": "action", "update": "updates", "index": 0, "data": [], "length": 0}] and len(table.list) == 0
+
+    def test_nothing_is_told_of_what_is_not_done(self, table, viewer, db):
+        db.execute("CREATE UNIQUE INDEX one ON T (name)")
+        goods = db.create_table("Goods", {"name": "TEXT"})
+        goods.setup_fk("T")
+        goods.append_row(["apple", 2])
+        assert table.append_row(["n5"]) is None and table.append_rows([["x"], ["n5"]]) == [] and table.append_rows([]) == []
+        assert table.update(4, {"name": "n5"}) is None and table.update(999, {"n": 1}) is None and not table.assign_row(["n5", 1, 4])
+        assert not table.delete_row(2) and not table.delete_rows([1, 2]) and not table.clear() and table.delete_row(999)
+        assert viewer.told == [] and not viewer.lost and table.length == len(table.list) == len(table.read_rows(limit=99)) == 24
+
+    def test_what_is_selected_stays_the_same_rows(self, table):
+        one, some, none, elsewhere = (Selected(table.list, value) for value in (2, [0, 2, 23], None, 2))
+        elsewhere.rows = table.search_rows("n1")
+        table.delete_rows([1, 5])
+        assert (one.value, some.value, none.value, elsewhere.value) == (1, [1, 21], None, 2)
+        table.delete_row(4)
+        assert (one.value, some.value) == (None, [20])
+
+    @pytest.mark.parametrize("how", ["append_row", "list"])
+    def test_a_row_that_is_put_back(self, table, viewer, how):
+        """It is among the others again, not the last one."""
+        one, some = Selected(table.list, 3), Selected(table.list, [5, 0])
+        row = table.get(4)
+        table.delete_row(4)
+        assert (one.value, some.value) == (2, [4, 0])
+        put = table.append_row if how == "append_row" else table.list.append
+        assert put(row) == ["n3", 3, 4]
+        assert [row[-1] for row in table.list] == [1, 2, *range(4, 26)] and viewer.lost and viewer.told == [("delete", 2, 4, None)]
+        assert (one.value, some.value) == (3, [5, 0])
+
+    def test_rows_that_are_put_back(self, table, viewer):
+        one = Selected(table.list, [2, 20])
+        gone = [table.get(row_id) for row_id in (6, 2, 11)]
+        table.delete_rows([6, 2, 11])
+        assert one.value == [1, 17]
+        assert [row[-1] for row in table.append_rows(gone)] == [6, 2, 11]
+        assert one.value == [2, 20] and viewer.lost and [row[-1] for row in table.list] == [1, 2, *range(4, 26)]
+
+    def test_others_add_a_row_while_many_are_being_written(self, table, viewer, monkeypatch):
+        """Its number is another one then than they were told."""
+        write = type(table)._append_rows
+        def slow(self, rows):
+            first = write(self, rows[:1])
+            self.list.append(["other"])
+            return first + write(self, rows[1:])
+        monkeypatch.setattr(type(table), "_append_rows", slow)
+        one = Selected(table.list, None)
+        write_other = table.list.append
+        monkeypatch.setattr(table.list, "append", lambda row: (write_other(row), setattr(one, "value", 24)))
+        table.append_rows([["a"], ["b"]])
+        assert [row[0] for row in table.list][-4:] == ["n24", "a", "other", "b"] and viewer.lost and one.value == 25
+
+    @pytest.mark.parametrize("meanwhile", [lambda table: table.list.append(["other"]), lambda table: table.get(1)], ids=["append", "read"])
+    def test_what_is_left_of_the_rows_that_the_database_has_not_taken_is_in_the_list(self, table, viewer, db, monkeypatch, meanwhile):
+        """Every statement of another thread commits what has been written by then: the first of the rows stays."""
+        db.execute("CREATE UNIQUE INDEX one ON T (name)")
+        table.list[20]
+        module = sys.modules["unisi.db"]
+        adapt = module._adapt_value
+        monkeypatch.setattr(module, "_adapt_value", lambda value: meanwhile(table) and None if value == "now" else adapt(value))
+        assert table.append_rows([["a"], ["b", "now"], ["n5"]]) == []
+        there = table.read_rows(limit=99)
+        assert "a" in [row[0] for row in there] and viewer.lost
+        assert [list(row) for row in table.list] == there and table.length == len(there)
+
+    def test_the_pages_do_not_wait_while_many_rows_are_being_written(self, table, monkeypatch):
+        write, free = type(table)._append_rows, []
+        def look(self, rows):
+            thread = threading.Thread(target=lambda: free.append(rows_lock.acquire(timeout=5) and not rows_lock.release()))
+            thread.start(), thread.join()
+            return write(self, rows)
+        monkeypatch.setattr(type(table), "_append_rows", look)
+        table.append_rows([["a"]])
+        table.list.extend([["b"]])
+        table.search_rows("n").extend([["c"]])
+        assert free == [True] * 3 and [row[0] for row in table.list][-3:] == ["a", "b", "c"]
+
+    @pytest.mark.parametrize("write, change", [
+        ("_append_row", lambda t: t.append_row(["a"])), ("_delete_rows", lambda t: t.delete_row(4)), ("_clear", lambda t: t.clear()),
+        ("_update_row", lambda t: t.update(4, {"n": 1})), ("_update_row", lambda t: t.db.update_row("T", 4, {"n": 1}))])
+    def test_nobody_reads_the_rows_between_a_change_and_what_is_told_of_it(self, table, db, monkeypatch, write, change):
+        owner, free = type(db if write == "_update_row" else table), []
+        done = getattr(owner, write)
+        def look(self, *args):
+            thread = threading.Thread(target=lambda: free.append(rows_lock.acquire(blocking=False) and not rows_lock.release()))
+            thread.start(), thread.join()
+            return done(self, *args)
+        monkeypatch.setattr(owner, write, look)
+        change(table)
+        assert free == [False]
+
+    def test_a_portion_that_is_read_meanwhile_has_no_rows_that_are_not_there_yet(self, table, db):
+        db._conn.execute("INSERT INTO T (name) VALUES ('not yet')")
+        assert [row[0] for row in table.list.get_delta_chunk(22)[1]] == ["n21", "n22", "n23", "n24"]
+        db._conn.rollback()
+
+    def test_nobody_counts_the_rows_when_nobody_shows_them(self, table, monkeypatch):
+        """In a big table it takes longer than the change."""
+        Selected(table.list, None)
+        for name in "index_of_id", "places_of", "read_row":
+            monkeypatch.setattr(table, name, lambda *_: pytest.fail("it was counted"))
+        assert table.delete_row(1) and table.delete_rows([5, 6]) and table.db.update_row("T", 4, {"n": 1})
+        assert len(table.list) == 21
+
+    def test_a_column_is_added_and_then_a_row_changes(self, table, viewer, db):
+        """Of the column nobody has told: the rows go to the page anew."""
+        db.create_table("Masters", {"name": "TEXT"})
+        table.setup_fk("Masters")
+        table.update(4, {"n": 7})
+        assert viewer.lost and table.list[2] == ["n3", 7, None, 4]
 
 
 # ────────────────────────────────────────────────────────────────────────── #
@@ -1019,3 +1210,91 @@ class TestChunkingStress:
     @pytest.mark.parametrize("seed", range(10))
     def test_random_mutation_sequence_matches_reference_list(self, db, seed, limit):
         self._run(db, seed=seed, limit=limit, n_ops=40)
+
+
+class Mirror(Selected):
+    """A page with all the rows. What has changed in them it knows only as it is told (docs/protocol.md, 3.6)."""
+    def __init__(self, rows):
+        super().__init__(rows, [])
+        rows.viewers.add(self)
+        self.lose()
+
+    def lose(self):
+        self.shows = self.rows.dbtable.read_rows(limit=10_000)
+
+    def tell(self, change, key, cell):
+        index, data, shows = change["index"], change.get("data"), self.shows
+        match change["update"]:
+            case "delete":
+                assert shows[index] is None or shows[index][-1] == key
+                del shows[index]
+            case "add":
+                assert len(shows) == index
+                shows.append(data)
+            case "update":
+                assert shows[index] is None or shows[index][-1] == key
+                shows[index] = data
+            case "updates":         # what lies beyond the data is read when it is shown
+                shows[index:] = data + [None] * (change["length"] - index - len(data))
+
+
+class TestMirrorStress:
+    """Whatever changes the rows, and in whatever order: who shows them has the same rows, and those that are selected stay selected."""
+
+    def _run(self, db, seed, limit, count):
+        rng = random.Random(seed)
+        table = db.create_table("T", {"name": "TEXT", "n": "INTEGER"}, limit=limit)
+        table.append_rows([[f"n{i}", i] for i in range(rng.randint(0, 12))])
+        page, gone, names = Mirror(table.list), [], iter(range(100, 10_000))
+
+        def new(count=1):
+            return [[f"n{next(names)}", rng.randint(0, 9)] for _ in range(count)]
+
+        def some(rows, at_least=0):
+            return rng.sample(rows, rng.randint(at_least, min(len(rows), 4))) if len(rows) >= at_least else []
+
+        for step in range(count):
+            rows = table.read_rows(limit=10_000)
+            ids = [row[-1] for row in rows]
+            page.value = [ids.index(row_id) for row_id in some(ids)]
+            selected = [ids[number] for number in page.value]
+            row = rng.choice(rows) if rows else None
+            number = rows.index(row) if rows else None
+            found = table.search_rows(str(rng.randint(0, 9)))
+            changes = {
+                "append": lambda: table.list.append(*new()), "extend": lambda: table.list.extend(new(rng.randint(0, 5))),
+                "append_row": lambda: table.append_row(*new()), "append_rows": lambda: table.append_rows(new(rng.randint(0, 5))),
+                "found.append": lambda: found.append(*new()), "found.extend": lambda: found.extend(new(rng.randint(0, 5)))}
+            if rows:
+                changes |= {
+                    "del": lambda: table.list.__delitem__(number), "del several": lambda: table.list.__delitem__({ids.index(i) for i in some(ids)}),
+                    "cell": lambda: table.list[number].__setitem__(1, 77), "row": lambda: table.list.__setitem__(number, ["other", 5, row[-1]]),
+                    "delete_row": lambda: table.delete_row(row[-1]), "delete_rows": lambda: table.delete_rows([*some(ids), 9999]),
+                    "update": lambda: table.update(row[-1], {"n": 55}), "update_row": lambda: db.update_row("T", row[-1], {"name": "other"}),
+                    "assign_row": lambda: table.assign_row(["n5", 6, row[-1]]),
+                    "a statement": lambda: (db.execute("DELETE FROM T WHERE ID = ?", (row[-1],)), page.value.clear(), table.init_list())}
+            if len(found):
+                changes |= {"found.del": lambda: found.__delitem__(-1), "found.cell": lambda: found[0].__setitem__(1, 88)}
+            if gone:
+                back = [dict(name=row[0], n=row[1], ID=row[2]) for row in some(gone, 1)]
+                changes |= {"put back": lambda: table.append_row(back[0]), "put back several": lambda: table.append_rows(back)}
+            if rng.random() < .03:
+                changes = {"clear": table.list.clear, "Dbtable.clear": table.clear}
+            what = rng.choice(list(changes))
+            changes[what]()
+
+            there = table.read_rows(limit=10_000)
+            left = [row[-1] for row in there]
+            gone = [row for row in gone + rows if row[-1] not in left]
+            about = f"seed={seed} limit={limit} step={step}: {what}"
+            assert [row or real for row, real in zip(page.shows, there, strict=True)] == there, about
+            if rng.random() < .7:                       # the portions are not always read
+                assert [list(row) for row in table.list] == there, about
+            assert len(table.list) == table.length == len(there), about
+            if what != "a statement":
+                assert page.value == [left.index(row_id) for row_id in selected if row_id in left], about
+
+    @pytest.mark.parametrize("limit", [1, 2, 3, 7, 100])
+    @pytest.mark.parametrize("seed", range(12))
+    def test_random_changes(self, db, seed, limit):
+        self._run(db, seed, limit, 60)

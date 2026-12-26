@@ -913,6 +913,18 @@ class TestRowCRUD:
         assert table.index_of_id(r2[-1]) == 0  # Bob is now first
         assert table.index_of_id(r3[-1]) == 1
 
+    def test_index_of_id_and_places_of_count_the_rows_before(self, db, table):
+        """From whichever end, for an ID that is not there as well."""
+        table.append_rows([[f"n{i}", i] for i in range(40)])
+        table.delete_rows([1, 2, 5, 6, 7, 20, 21, 22, 23, 30, 39, 40])
+        ids = [row[-1] for row in table.read_rows(limit=99)]
+        for row_id in range(45):
+            assert table.index_of_id(row_id) == sum(other < row_id for other in ids), row_id
+        assert table.places_of(reversed(ids)) == list(enumerate(ids)) and table.places_of([]) == []
+        assert table.places_of([38, 3, 19]) == [(ids.index(i), i) for i in (3, 19, 38)]
+        table.clear()
+        assert table.index_of_id(5) == 0
+
     def test_index_of_id_for_an_id_past_the_end_counts_every_row(self, db, table):
         table.append_row(["Alice", 30])  # id 1
         table.append_row(["Bob", 25])    # id 2

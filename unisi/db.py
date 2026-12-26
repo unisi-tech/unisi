@@ -64,7 +64,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
 
-from .dbunits import Dblist, locked
+from .dbunits import Dblist, locked, rows_lock
 
 
 # ── type system ───────────────────────────────────────────────────────────────
@@ -853,6 +853,7 @@ class Database:
 
     # ── row-level update ─────────────────────────────────────────────────── #
 
+    @locked
     def update_row(
         self,
         table_id: str,
@@ -860,6 +861,13 @@ class Database:
         props: dict,
         in_node: bool = True,
     ) -> bool:
+        """Write the fields of a row. The pages that show it are told of that."""
+        done = self._update_row(table_id, row_id, props)
+        if done and (dbtable := self.tables.get(table_id)):
+            dbtable.list.written(row_id)
+        return done
+
+    def _update_row(self, table_id: str, row_id: int, props: dict) -> bool:
         # A POINT-valued prop (e.g. {'position': [lng, lat]}) has to be split
         # into its physical position_x/position_y columns before it can be
         # used as a SQL identifier -- self.tables holds every table's
@@ -873,19 +881,9 @@ class Database:
             f"UPDATE [{table_id}] SET {set_clause} WHERE ID = ?", params
         ) is not None
         if ok and dbtable:
-            # Every Dblist.list read path (get_delta_chunk -> _sync_cache)
-            # trusts dbtable._version to know whether its cached chunks are
-            # still good -- see Dbtable._bump_version()'s docstring. Until
-            # this line, only append_row/append_rows/delete_row/delete_rows/
-            # clear bumped it (all row-*count*-changing ops); a plain value
-            # UPDATE left every existing Dblist cache silently serving
-            # pre-update values for that row, potentially forever in a
-            # process that only ever updates rows without also appending or
-            # deleting any. See tests/db_units/test_dbunits.py::
-            # TestDirectDbtableBypass for the equivalent append/delete
-            # regression tests this mirrors, and
-            # test_regression_direct_update_row_is_not_served_stale
-            # for this one specifically.
+            # The portions that Dbtable.list has read are good as long as it
+            # knows of each change (Dblist._sync_cache): one of the values
+            # is a change too, not only one of the number of the rows.
             dbtable._bump_version()
         return ok
 
@@ -952,11 +950,9 @@ class Dbtable:
             for name, sql_type in self.table_fields.items()
             if sql_type.upper() == GEO_TYPE
         }
-        # Bumped by every method that changes row count directly (append_row,
-        # append_rows, delete_row, delete_rows, clear). self.list (a Dblist)
-        # compares this against its own last-synced value to detect when its
-        # chunk cache was left behind by a mutation that didn't go through
-        # the Dblist API -- see Dblist.get_delta_chunk.
+        # Grows by one with each change of the rows. self.list (a Dblist)
+        # compares it with the one it knows of: what it does not know of
+        # makes the portions it has read worthless -- see _sync_cache there.
         self._version = 0
         self.length = 0
         self.list = Dblist(self, [])
@@ -1027,8 +1023,17 @@ class Dbtable:
 
     @locked
     def init_list(self):
-        """Read self.list from the DB again. The list stays the same one: it is the rows of the tables of all the
-        sessions, and with a second list the changes made through one of them would not come into the other."""
+        """Read self.list from the DB again: after an SQL statement of your own, or a change by another program. The pages
+        that show the rows get them. The list stays the same one: it is the rows of the tables of all the sessions, and
+        with a second list the changes made through one of them would not come into the other."""
+        others = list(self.list.delta_list) != [0]
+        self.read_again()
+        if others:          # what has become of the rows beyond the first portion nobody knows
+            self.list.lose()
+
+    @locked
+    def read_again(self):
+        """The first portion and the number of the rows; the pages get the rows if either has changed."""
         rows = self.read_rows(limit=self.limit)
         length = len(rows)
         if length == self.limit:
@@ -1070,12 +1075,31 @@ class Dbtable:
         highlighting linked rows against the unfiltered list - see
         link_table_selection_changed's filter=False branch in tables.py)
         must go through here rather than assuming id == position + 1.
+
+        The rows are counted from the end that is nearer: with a million of
+        them it takes 10 ms, and the last ones change most often. An ID that
+        is not there has the number it would have.
         """
         cur = self.db.execute(
-            f"SELECT COUNT(*) FROM [{self.id}] WHERE ID < ?", (row_id,)
+            f"SELECT CASE WHEN ? * 2 < (SELECT MAX(ID) FROM [{self.id}]) "
+            f"THEN (SELECT COUNT(*) FROM [{self.id}] WHERE ID < ?) "
+            f"ELSE (SELECT COUNT(*) FROM [{self.id}]) - (SELECT COUNT(*) FROM [{self.id}] WHERE ID >= ?) END",
+            (row_id, row_id, row_id),
         )
         row = cur.fetchone() if cur else None
         return row[0] if row else 0
+
+    def places_of(self, ids) -> list[tuple[int, int]]:
+        """(number, ID) of the rows with these IDs, in the order of the table: index_of_id of many rows in one go."""
+        places = []
+        for row_id in sorted(ids):
+            if places:
+                number, last = places[-1]
+                number += self.db.qlist(f"SELECT COUNT(*) FROM [{self.id}] WHERE ID >= ? AND ID < ?", (last, row_id))[0][0]
+            else:
+                number = self.index_of_id(row_id)
+            places.append((number, row_id))
+        return places
 
     # ── search ───────────────────────────────────────────────────────────── #
 
@@ -1270,15 +1294,25 @@ class Dbtable:
 
     # ── write ────────────────────────────────────────────────────────────── #
 
+    # The pages that show the rows are told of each change made by these methods, as of one made through `list`: it goes that way.
+    # Those with `_` before the name write to the DB and no more, they are for `list` itself.
+
     def assign_row(self, row_array: list) -> bool:
         """Update a DB row from a list.  Last element must be the row's DB ID."""
-        row_id = row_array[-1]
-        props = {name: row_array[i] for i, name in enumerate(self.node_columns)}
-        return self.db.update_row(self.id, row_id, props)
+        return self.db.update_row(self.id, row_array[-1], self._props(row_array))
+
+    def _assign_row(self, row_array: list) -> bool:
+        return self.db._update_row(self.id, row_array[-1], self._props(row_array))
+
+    def _props(self, row_array: list) -> dict:
+        return {name: row_array[i] for i, name in enumerate(self.node_columns)}
 
     def append_row(self, row) -> list | None:
         """Insert a single row (list, dict, or dataclass instance); return
-        the stored row with ID.
+        the stored row with ID, None if the DB has not taken it.
+
+        A dict may have the ID as well -- a row that was deleted is put
+        back as `get` gave it -- and the row gets its place then.
 
         A dataclass instance is matched by *field name* against the
         table's columns -- same as the dict form (dataclasses.fields(row)
@@ -1288,6 +1322,9 @@ class Dbtable:
         matching is the natural, unambiguous fit here, with no `headers`
         to line positions up against in the first place.
         """
+        return self.list.append(row)
+
+    def _append_row(self, row) -> list | None:
         if isinstance(row, list):
             props = {
                 name: row[i]
@@ -1329,8 +1366,13 @@ class Dbtable:
         return self.read_row(cur.lastrowid)
 
     def append_rows(self, rows: list) -> list[list]:
+        """Bulk-insert rows atomically and return each stored row with its ID, [] if the DB has not taken them."""
+        return self.list.add_rows(rows)[0]
+
+    def _append_rows(self, rows: list) -> list[list]:
         """
         Bulk-insert rows atomically and return each stored row with its ID.
+        The number of the rows and the version are for Dblist.add_rows.
 
         Uses RETURNING * via ``execute()`` in a single explicit transaction.
         This is race-condition-free: each row carries its own ID back from the
@@ -1407,33 +1449,30 @@ class Dbtable:
         except sqlite3.Error as e:
             self.db.message_logger(f"append_rows failed: {e}")
             return []
-
-        self.length += len(inserted)
-        self._bump_version()
         return inserted
 
     def delete_row(self, row_id: int) -> bool:
         """
-        Delete a row by its DB primary key.
-
-        Receives the actual ID (extracted from row[-1] by Dblist.__delitem__),
-        never a list offset.  This is correct even when the ID sequence has
-        gaps from prior deletions.
-
-        length/version are only updated when a row was *actually* removed
-        (checked via cursor.rowcount) — a non-matching row_id (already
-        deleted, wrong ID, ...) is a no-op, not a phantom decrement.
+        Delete a row by its DB primary key, never by its number in the list.
+        An ID that is not there (deleted already, a wrong one) is no error:
+        False means that the DB has refused.
         """
-        result = self.db.execute(
-            f"DELETE FROM [{self.id}] WHERE ID = ?", (row_id,)
-        )
-        if result is not None and result.rowcount:
-            self.length -= 1
-            self._bump_version()
-        return result is not None
+        return self.delete_rows([row_id])
 
+    @locked
     def delete_rows(self, ids) -> bool:
-        ids = list(ids)
+        """Delete the rows with these IDs: all of them, or none if the DB refuses (rows of another table refer to one)."""
+        ids, length, places = list(ids), self.length, []
+        if self.list.watched:
+            there = self.db.qlist(f"SELECT ID FROM [{self.id}] WHERE ID IN ({', '.join('?' for _ in ids)})", ids) or []
+            places = self.places_of(row_id for row_id, in there)
+        done = self._delete_rows(ids)
+        if self.length != length:
+            self.list.deleted(places)
+        return done
+
+    def _delete_rows(self, ids: list) -> bool:
+        """length/version are only updated when a row was *actually* removed (cursor.rowcount)."""
         ph  = ", ".join("?" for _ in ids)
         result = self.db.execute(
             f"DELETE FROM [{self.id}] WHERE ID IN ({ph})", ids
@@ -1451,6 +1490,13 @@ class Dbtable:
         *detach* is accepted for API compatibility; in SQLite the equivalent
         is handled automatically by ON DELETE CASCADE on junction tables.
         """
+        try:
+            self.list.clear(detach)
+        except ValueError:
+            return False
+        return True
+
+    def _clear(self) -> bool:
         result = self.db.execute(f"DELETE FROM [{self.id}]")
         if result is not None:
             self.length = 0

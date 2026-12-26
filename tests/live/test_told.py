@@ -369,7 +369,11 @@ async def test_a_page_with_found_rows_gets_no_numbers_of_the_others(run):
     await b.edit(7, "new")
     await a.sync()
     assert a.told() == [] and len(a.rows) == 6
+    since = len(b.log)
+    app.table.list[20]
     await a.say("", "search")
+    await b.sync()
+    assert not any(b.tables(message) for message in b.log[since:])      # the rows are read again for that, and they are the same
     await b.delete(0)
     await same(app, a, b)
 
@@ -557,16 +561,93 @@ async def test_changes_from_several_threads(run):
     assert len(app.names()) == 25 + 6 * 10
 
 
-async def test_a_change_made_past_the_list(run):
-    """Of what is changed by Dbtable itself the pages are not told. But the numbers are others then: with the next change the table goes."""
+# ── what is changed by the ID of a row, through Dbtable ─────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("work, changes", [
+    ("d.append_row(['background', 1])", [("add", 25)]), ("d.append_rows([[f'more{i}', i] for i in range(40)])", [("updates", 20)]),
+    ("d.update(13, {'name': 'background'})", [("update", 12)]), ("d.db.update_row('Tab', 13, {'n': 77})", [("update", 12)]),
+    ("d.assign_row(['background', 1, 13])", [("update", 12)]), ("d.delete_row(4)", [("delete", 3)]),
+    ("d.delete_rows([25, 4, 1])", [("delete", 24), ("delete", 3), ("delete", 0)]), ("d.clear()", [("updates", 0)])])
+@pytest.mark.parametrize("where", ["in the loop", "in a thread"])
+async def test_what_a_web_hook_or_a_script_changes(run, where, work, changes):
+    """It was in the database, and nobody saw it until the screen was opened again."""
+    app = await run(TABLE + f"""
+d = t.rows.dbtable
+def work(): {work}
+blocks = [Block('B', [], t)]
+""")
+    a, b = await app.pages(2)
+    work = app.users[0].screen_module.work
+    if where == "in the loop":
+        work()
+    else:
+        await asyncio.to_thread(work)
+    for page in a, b:
+        await page.until(lambda m: m and m["type"] == "action")
+        await page.sync()
+        assert page.told() == changes
+    await same(app, a, b)
+    assert [row[1:] for row in a.rows] == [row[1:] for row in app.table.read_rows(limit=100)]
+
+
+@pytest.mark.parametrize("handler, does, told", [
+    ("def on_delete(table, value): d.delete_row(table.rows[value][-1])\nt.delete = on_delete", lambda a: a.delete(5), []),
+    ("def on_delete(table, value): d.delete_rows([table.rows[i][-1] for i in value])\nt.delete = on_delete", lambda a: a.delete(5, 11, 3), []),
+    ("def on_append(table, value): return d.append_row(['new', 1])\nt.append = on_append", lambda a: a.say("", "append"), []),
+    ("def on_modify(table, value): d.update(table.rows[value['delta']][-1], {'name': value['value'] + '!'})\nt.modify = on_modify",
+     lambda a: a.edit(3, "four"), [("update", 3)])], ids=["delete", "delete several", "append", "modify"])
+async def test_a_handler_that_changes_the_row_by_its_ID(run, handler, does, told):
+    app = await run(TABLE + "d = t.rows.dbtable\n" + handler + "\nblocks = [Block('B', [], t)]\n")
+    a, b = await app.pages(2)
+    await does(a)
+    await same(app, a, b)
+    assert a.told() == told and b.told()
+
+
+async def test_a_row_that_is_put_back(run):
+    app = await run(TABLE + """
+d, bin = t.rows.dbtable, []
+def on_delete(table, value):
+    bin.append(d.get(table.rows[value][-1]))
+    delete_table_row(table, value)
+def undo(*_): d.append_row(bin.pop())
+t.delete, t.value = on_delete, 7
+blocks = [Block('B', [Button('Undo', undo)], t)]
+""")
+    a, b = await app.pages(2)
+    await a.delete(5)
+    other = app.users[1].screen_module.t
+    assert other.value == 6
+    await a.press("Undo")
+    await same(app, a, b)
+    assert a.shows[4:8] == ["n4", "n5", "n6", "n7"] and other.value == 7
+
+
+async def test_a_handler_puts_a_row_back_as_the_new_one(run):
+    """The page adds the row of the answer at the end, so the table goes after it."""
+    app = await run(TABLE + """
+d = t.rows.dbtable
+t.append = lambda table, value: d.append_row({'name': 'back', 'ID': 4})
+blocks = [Block('B', [], t)]
+""")
+    a, b = await app.pages(2)
+    await b.delete(3)
+    await a.sync()
+    await a.say("", "append")
+    await same(app, a, b)
+    assert a.shows[2:5] == ["n2", "back", "n4"] and a.shows.count("back") == 1
+
+
+async def test_the_statements_of_the_app(run):
+    """What an SQL statement has changed nobody can tell: init_list reads the rows again, and the pages get them."""
     app = await run(PLAIN)
     a, b = await app.pages(2)
-    app.table.delete_row(app.table.list[2][-1])
+    app.db.execute("UPDATE Tab SET name = name || '!' WHERE ID > 15")
     await a.sync()
-    assert len(a.rows) == 25
-    app.table.list.update_cell(7, 0, "new")
+    assert a.shows[20] == "n20"
+    app.table.init_list()
     await same(app, a, b)
-    assert a.told() == []
+    assert a.shows[20] == "n20!" and a.told() == []
 
 
 async def test_a_link_that_is_set_or_taken_away(run):

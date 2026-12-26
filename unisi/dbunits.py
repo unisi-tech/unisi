@@ -62,6 +62,7 @@ class Dblist:
 
     The list tells of each change of its rows those who show it (viewers): the
     tables on the pages (page.py). *index* is the number of the row at the time.
+    The methods of the Dbtable that change rows by their IDs go this way too.
 
     Design invariant
     ────────────────
@@ -96,13 +97,10 @@ class Dblist:
 
         self.delta_list = {0: init_list}
         # Snapshot of dbtable._version as of the last time we know our
-        # delta_list correctly reflects the DB (either just now, at
-        # construction, or after one of our own mutator methods below ran).
-        # get_delta_chunk() compares against this to detect row-count
-        # changes made directly through the Dbtable (bypassing this Dblist),
-        # which would otherwise leave stale/short chunks cached — see there.
-        # A change of our own adds one to it, as it does to the version there:
-        # the chunks are put right by hand then, and stay good.
+        # delta_list correctly reflects the DB. A change that this list
+        # knows of adds one to it, as it does to the version there: the
+        # chunks are put right by hand then, and stay good, or are dropped.
+        # What it does not know of _sync_cache() finds out by that.
         self._synced_version = dbtable._version
         self.viewers = set()
         self.units = weakref.WeakSet()      # the tables with these rows, of all sessions, on any screen (Table.__setattr__)
@@ -134,17 +132,53 @@ class Dblist:
             viewer.tell(change, key, cell)
         return change
 
-    def drop(self, index=None):
-        """The row is not there any more, or none is: what is selected in the tables is by number."""
+    def move(self, index=None, by=-1):
+        """The row is not there any more, or none is, or there is a new one before it (by=1): what is selected in the tables is by number."""
         for unit in list(self.units):
             if unit.rows is self:
-                unit.drop_selected(index)
+                unit.move_selected(index, by)
 
     def lose(self):
-        """The rows are others now, and which of them nobody can tell: the numbers that will be told next mean nothing to those
-        who show the rows as they were."""
-        for viewer in self.viewers:
-            viewer.lost = True
+        """The rows are others now, and which of them nobody can tell: those who show them get them all."""
+        for viewer in list(self.viewers):
+            viewer.lose()
+
+    @property
+    def watched(self):
+        """Somebody shows the rows or has selected some of them: the numbers of those that go are needed."""
+        return bool(self.viewers) or any(unit.rows is self and unit.value not in (None, []) for unit in list(self.units))
+
+    # ------------------------------------------------------------------ #
+    #  What the Dbtable changes by itself, by the ID of a row              #
+    # ------------------------------------------------------------------ #
+
+    def past(self):
+        """The rows are not those that were read: they are read again when they are needed."""
+        if self.dbtable._version != self._synced_version + 1:
+            self.lose()             # that was not the only change
+        self.delta_list = {}
+        self._synced_version = self.dbtable._version
+
+    def written(self, row_id):
+        """The row with this ID has other values."""
+        self.past()
+        if self.viewers and (row := self.dbtable.read_row(row_id)):
+            self.tell("update", self.dbtable.index_of_id(row[-1]), row[-1], data=row)
+
+    def deleted(self, places):
+        """The rows are deleted. *places*: the number each of them had and its ID, in their order."""
+        self.past()
+        for index, row_id in reversed(places):
+            self.move(index)
+            self.tell("delete", index, row_id)
+
+    def between(self, ids):
+        """New rows are not the last ones: they came with IDs of their own, or others were added while they were being written."""
+        self.delta_list = {}
+        if self.watched:
+            for index, _ in self.dbtable.places_of(ids):
+                self.move(index, 1)
+            self.lose()
 
     # ------------------------------------------------------------------ #
     #  Iteration                                                           #
@@ -168,11 +202,11 @@ class Dblist:
 
     def _sync_cache(self) -> None:
         """
-        If dbtable's row count changed directly (append_row, delete_row, ...
-        called on the Dbtable itself rather than through this Dblist -- e.g.
-        a bulk-loading script), our cached chunks may be stale, short, or
-        misaligned with true DB offsets. Detect that via dbtable's version
-        counter and drop the cache so it lazily re-fetches on demand.
+        If the rows of dbtable have changed and this Dblist does not know
+        how (a column was added, or many rows are being written), our cached
+        chunks may be stale, short, or misaligned with true DB offsets.
+        Detect that via dbtable's version counter and drop the cache so it
+        lazily re-fetches on demand.
 
         No-op in cache-mode: those Dblists are point-in-time snapshots (e.g.
         search results) that never track a live dbtable to begin with.
@@ -217,15 +251,17 @@ class Dblist:
         if lst is None or (index - delta_start) >= len(lst):
             # Cache miss, or a cached-but-too-short chunk that can't
             # actually satisfy this index (defensive fallback for the same
-            # kind of staleness _sync_cache() guards against above).
-            lst = self.dbtable.read_rows(skip=delta_start)
+            # kind of staleness _sync_cache() guards against above). Not
+            # more rows than there are here: another thread may be writing
+            # new ones (add_rows), and the DB may refuse them yet.
+            lst = self.dbtable.read_rows(skip=delta_start, limit=min(self.limit, len(self) - delta_start))
             self.delta_list[delta_start] = lst
         return delta_start, lst
 
     @locked
     def reset(self, rows: list, length: int) -> None:
         """Begin anew with *rows*, the first portion just read from the DB, which has *length* of them."""
-        if rows != self.delta_list.get(0) or length != self.dbtable.length:
+        if length != self.dbtable.length or rows != self.delta_list.get(0, rows):
             self.lose()
         self.dbtable.length = length
         self.delta_list = {0: rows}
@@ -301,7 +337,7 @@ class Dblist:
                 f"Cannot change row ID: existing={row[-1]}, new={value[-1]}. "
                 "Changing the primary key would corrupt the database."
             )
-        self._stored(index, row, self.dbtable.assign_row(value))
+        self._stored(index, row, self.dbtable._assign_row(value))
 
     def _stored(self, index, row, done, cell=None):
         """*row* has been written to the DB, all of it or the *cell*: here it stands as it is stored there, the type a column
@@ -340,14 +376,14 @@ class Dblist:
             if place is not None:
                 del self.dbtable.list[place]
             del self.cache[index]
-            self.drop(index)
+            self.move(index)
             self.tell("delete", index, row[-1])
             return
 
         delta_start, chunk = self.get_delta_chunk(index)
         local_idx = index - delta_start
         row_id = self.id_of(row)                    # ← actual DB primary key
-        if not self.dbtable.delete_row(row_id):     # ← pass ID, not offset!
+        if not self.dbtable._delete_rows([row_id]):  # ← pass ID, not offset!
             raise ValueError(f"The database has not deleted the row {index}: rows of another table may refer to it")
         self._synced_version += 1
 
@@ -362,7 +398,7 @@ class Dblist:
                          self.dbtable.read_rows(limit=1, after=chunk[-1][-1] if chunk else row_id))
             # Chunks beyond the modified one have stale offsets — evict them.
             self.clean_cache_from(next_delta_start)
-        self.drop(index)
+        self.move(index)
         self.tell("delete", index, row_id)
 
     # ------------------------------------------------------------------ #
@@ -402,7 +438,7 @@ class Dblist:
             raise IndexError(f"Row {delta} has no cell {cell}: the fields of a link are in the linked rows only")
         row_id = self.id_of(row)
         if self.cache is None:
-            return self._stored(delta, row, db.update_row(self.dbtable.id, row_id, {field: value}), cell)
+            return self._stored(delta, row, db._update_row(self.dbtable.id, row_id, {field: value}), cell)
 
         if in_node:
             whole = self.dbtable.list
@@ -413,7 +449,7 @@ class Dblist:
             stored = whole.row(place)[cell]
         else:
             link_table = self.relation[2]
-            if not db.update_row(link_table, row[-1], {field: value}, in_node):
+            if not db._update_row(link_table, row[-1], {field: value}):
                 raise ValueError(f"The database has not taken what was written to the row {delta}")
             stored = db.read_cell(link_table, row[-1], field)
         for index, same in enumerate(self.cache):       # a row with two links is here twice
@@ -449,70 +485,50 @@ class Dblist:
         self._sync_cache()
         chunk_was_cached = delta_start in self.delta_list
 
-        row = self.dbtable.append_row(arr)
+        row = self.dbtable._append_row(arr)
         if row is None:
             return None  # insert failed: nothing to add to cache or UI
         self._synced_version += 1
+        if self.dbtable.index_of_id(row[-1]) != index:
+            self.between([row[-1]])
+            return row
         if chunk_was_cached:
             self.delta_list[delta_start].append(row)
         self.tell("add", index, row[-1], data=list(row))
         return list(row)
 
-    @locked
     def extend(self, rows):
         """
-        Bulk-append rows; update local chunk cache and tell a single change.
-        dbtable.length is updated atomically inside append_rows().
+        Bulk-append rows; tell a single change, it is returned.
         """
-        delta_start_index = self.dbtable.length   # capture before insert
-        if self.cache is not None:
-            whole = self.dbtable.list
-            change = whole.extend(rows)
-            if added := [list(whole.row(i)) for i in range(delta_start_index, len(whole))]:
-                self.cache.extend(added)
+        if self.cache is None:
+            return self.add_rows(rows)[1]
+        rows, change = self.dbtable.list.add_rows(rows)
+        if rows:
+            with rows_lock:
+                self.cache.extend(rows)
                 self.tell("updates", 0, data=self.cache[: self.limit], length=len(self))
-            return change
+        return change
 
-        self._sync_cache()   # reconcile *before* our own insert bumps the version
-        rows = self.dbtable.append_rows(rows)      # dbtable.length updated here
-        if not rows:
-            return dict(type="action", update="updates", index=-1, data=None, length=len(self))
-        self._synced_version += 1
-        len_rows = len(rows)
-        i_rows = 0
-        start = delta_start_index
-
-        while len_rows > 0:
-            chunk_start = (start // self.limit) * self.limit
-            lst = self.delta_list.get(chunk_start)
-            if lst is None:
-                if start != chunk_start:
-                    # `start` falls strictly inside this chunk, meaning the
-                    # chunk already holds pre-existing DB rows (from before
-                    # this extend() call) that we never cached. We don't
-                    # know their contents, so we can't safely fabricate the
-                    # chunk from just the new rows -- skip past it without
-                    # caching anything; a future read lazily fetches the
-                    # true contents from the DB (which already includes
-                    # these new rows too, since the insert already committed).
-                    can_fill = chunk_start + self.limit - start
-                    i_rows += can_fill
-                    start += can_fill
-                    len_rows -= can_fill
-                    continue
-                lst = []
-                self.delta_list[chunk_start] = lst
-                can_fill = self.limit
-            else:
-                can_fill = self.limit - len(lst)
-            if can_fill:
-                lst.extend(rows[i_rows: i_rows + can_fill])
-            i_rows += can_fill
-            start += can_fill
-            len_rows -= can_fill
-
-        delta, data = self.get_delta_chunk(delta_start_index)
-        return self.tell("updates", delta, data=list(data), length=len(self))
+    def add_rows(self, rows):
+        """Bulk-append rows -> those that were stored, the change that was told. They are not written under the lock: it takes seconds
+        when there are a hundred thousand of them, and all the pages would wait."""
+        table = self.dbtable
+        asked, rows = rows, table._append_rows(rows)
+        with rows_lock:
+            if not rows:
+                if asked:           # a statement of another thread may have committed a part of them: it is there
+                    table.read_again()
+                return rows, dict(type="action", update="updates", index=-1, data=None, length=len(self))
+            table.length += len(rows)
+            table._bump_version()
+            self.past()
+            ids = [row[-1] for row in rows]
+            index = table.index_of_id(min(ids))
+            if index + len(rows) != len(self):
+                self.between(ids)
+            start, data = self.get_delta_chunk(index)
+            return rows, self.tell("updates", start, data=list(data), length=len(self))
 
     # ------------------------------------------------------------------ #
     #  List-compatible helpers                                             #
@@ -551,10 +567,10 @@ class Dblist:
         if self.cache is not None:
             self.dbtable.list.clear(detach)
             self.cache.clear()
-        elif not self.dbtable.clear(detach):
+        elif not self.dbtable._clear():
             raise ValueError("The database has not deleted the rows: those of another table may refer to them")
         else:
             self._synced_version += 1
             self.delta_list = {0: []}
-        self.drop()
+        self.move()
         self.tell("updates", 0, data=[], length=0)

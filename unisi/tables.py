@@ -468,7 +468,7 @@ class Table(Unit):
                     if value:
                         table.rows = dbtable.search_rows(value)
                     else:
-                        dbtable.init_list()
+                        dbtable.read_again()
                         table.rows = dbtable.list
                 table.clean_selection()
                 return table
@@ -488,12 +488,13 @@ class Table(Unit):
                 with rows_lock:
                     value.units.add(self)
 
-    def drop_selected(self, index = None):
-        """The row *index* is deleted, all of them if there is no index: the other selected rows are still the ones that were selected."""
+    def move_selected(self, index = None, by = -1):
+        """The row *index* is deleted, or a new one is there now (by = 1), or there are none any more (no index): the other
+        selected rows are still the ones that were selected."""
         def left(number):
-            return type(number) is not int or index is not None and number != index
+            return type(number) is not int or index is not None and (by > 0 or number != index)
         def moved(number):
-            return number - 1 if type(number) is int and number > index else number
+            return number + by if type(number) is int and number >= index else number
         value = self.value
         if isinstance(value, list | tuple):
             value = [moved(number) for number in value if left(number)]

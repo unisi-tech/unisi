@@ -281,8 +281,13 @@ del users.rows[[0, 2, 5]]
 # Low-level — delete by DB ID
 dbtable.delete_row(row_id=42)
 
-# Bulk delete by DB IDs
+# Bulk delete by DB IDs: all of them, or none if the DB refuses (False)
 dbtable.delete_rows([1, 2, 3])
+
+# Put a deleted row back, with its ID, to its place among the others
+row = dbtable.get(42)
+dbtable.delete_row(42)
+dbtable.append_row(row)
 
 # Clear the entire table
 dbtable.clear()
@@ -339,7 +344,7 @@ users.rows = result
 ```
 
 > **Note:** An empty search string (`value = ""`) resets the table to its normal
-> view: `dbtable.init_list()` reads `dbtable.list` from the DB again, and it is the
+> view: the beginning of `dbtable.list` is read from the DB again, and it is the
 > rows of the table, as of the tables with this `id` in the other sessions.
 
 ### 3.8 What the others see
@@ -368,9 +373,13 @@ def night_job():                    # in a thread
 - A search or a link filter gives rows of its own: a change made there is made
   in the table and the others see it, but what the others do does not come there
   until the next search or selection.
-- A change made through `Dbtable` (`dbtable.update`, `append_row`,
-  `delete_row` ...) is in `dbtable.list` when it is read next, but the pages are
-  not told of it: return the table from the handler or change `table.rows`.
+- What is changed by the ID of a row, through `Dbtable` (`dbtable.update`,
+  `append_row`, `delete_rows` ...) or `db.update_row`, is on the pages at once
+  just the same: a web hook, a timer or a script does not have to know the
+  number of the row, or that anybody shows it.
+- What an SQL statement of your own changes (`db.execute`), or another program,
+  nobody knows of. Call `dbtable.init_list()` after it: the rows are read again,
+  and the pages get them.
 - What the database refuses is an error and changes nothing: `ValueError` for a
   row that is not deleted, since rows of another table refer to it, or for a
   value that a constraint does not let in; `append` gives `None`.
@@ -844,19 +853,16 @@ dbt = my_table.rows.dbtable   # from any persistent Table
 | `dbt.length` | Total row count in the DB (not just the in-memory page). |
 | `dbt.read_rows(skip, limit)` | Read a range of rows directly from SQLite. |
 | `dbt.search_rows(search)` | Return a `Dblist` of matching rows (`LIKE` across all text/numeric columns). |
-| `dbt.init_list()` | Re-read the first page from the DB into `dbt.list`. |
+| `dbt.init_list()` | Read `dbt.list` from the DB again, after an SQL statement of your own or a change by another program. The pages that show the rows get them. |
 
 ### Single-Row Access
 
 Reads here always go straight to SQLite — never through `dbt.list`'s page
-cache. That cache is a *view*, kept in sync with the database by bumping
-an internal version counter whenever a row is added, removed, or (as of
-this section's methods existing) updated — but only through the methods
-that know to bump it. Writing to a row by some *other* route entirely
-(another process, direct SQL, …) and then immediately reading it back
-through `get`/`find_one` is always safe; reading it back through `dbt.list`
-is only as fresh as the last operation on *this* `Dbtable` that touched
-the counter.
+cache. That cache is a *view*: it knows of what is changed through it and
+through the methods of this `Dbtable`. Writing to a row by some *other*
+route entirely (another process, direct SQL, …) and then immediately
+reading it back through `get`/`find_one` is always safe; `dbt.list` has it
+after `dbt.init_list()`.
 
 | Method | Description |
 |---|---|
@@ -892,13 +898,15 @@ for row in dbt.search_within_radius('location', lat, lng, 10):
 
 ### Write
 
+Each change is on the pages that show the rows at once ([§3.8](#38-what-the-others-see)).
+
 | Method | Description |
 |---|---|
-| `dbt.append_row(row)` | Insert one row (`list` or `dict`). Returns the stored row with its ID. |
+| `dbt.append_row(row)` | Insert one row (`list` or `dict`). Returns the stored row with its ID. A `dict` with an `id`, as `get` gives it, puts a deleted row back to its place. |
 | `dbt.append_rows(rows)` | Atomic bulk insert. Returns the list of stored rows with IDs. |
 | `dbt.assign_row(row)` | Update a row by its ID (last element of the list). |
 | `dbt.delete_row(row_id)` | Delete a row by its DB ID. |
-| `dbt.delete_rows(ids)` | Delete multiple rows by a list of DB IDs. |
+| `dbt.delete_rows(ids)` | Delete multiple rows by a list of DB IDs: all, or none (`False`) if the DB refuses. |
 | `dbt.clear()` | Delete all rows. |
 
 ### Many-to-One (FK)

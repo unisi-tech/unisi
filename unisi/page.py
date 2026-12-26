@@ -102,6 +102,12 @@ class Shown:
         self.put(self.later if self.waits or self.append and update in ('add', 'updates') else self.news, change, key)
         self.page.call()
 
+    def lose(self):
+        """The rows are others than those that the page has, and which of them nobody can tell: it gets them all."""
+        self.lost = True
+        self.put(self.later if self.append else self.news, *WHOLE)
+        self.page.call()
+
     def put(self, news, change, key):
         """The change as it is for the page, which has not the rows that it has taken away."""
         update = change and change['update']

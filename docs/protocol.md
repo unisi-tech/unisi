@@ -259,9 +259,10 @@ messages answer nothing: they carry `"push": true` (2).
   of the answer: when more than 100 changes wait to go to the page (it is slow,
   or a handler has gone through the whole table); when it shows a selection of
   the rows (a search, the rows linked to a selected one: they have numbers of
-  their own) and not the page itself has changed it; when rows were changed past
-  the list (`Dbtable`, not `table.rows`) and numbers mean nothing; and when a row
-  the page has taken away is not deleted by the handler: it has to be shown again.
+  their own) and not the page itself has changed it; when the numbers mean
+  nothing, since a deleted row is put back among the others or the rows are read
+  again after an SQL statement (`dbtable.init_list()`); and when a row the page
+  has taken away is not deleted by the handler: it has to be shown again.
 - Changes that others make do not come to a page that shows a selection: it is
   as it was when it was made.
 - What the user has selected (`value` of the table) is numbers too. When a row is
