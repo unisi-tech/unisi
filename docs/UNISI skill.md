@@ -139,7 +139,7 @@ several of these.
 | `mcp` | `False` | The agent API: `POST /mcp?session=<id>`, an MCP server for local AI agents — spec §23 |
 | `debug` | `False` | (read by the runtime; no further behavior verified here) |
 | `session` | `None` | Force a fixed session id — mainly for debugging/scripted connections |
-| `image` | `"icons/favicon-32x32.png"` | App icon |
+| `image` | `"icons/favicon-32x32.png"` | App icon. The web client draws the default one in the colours of its light or dark theme; a picture of your own stays as it is |
 | `llm` | `None` | LLM provider config — see §8 |
 | `llm_cache` | unset | Directory path — enables a persistent disk cache for `Q()`/`Qx()` |
 | `llm_cache_fallback` | unset | Models whose cached answer to the same request stands in on a miss — a model switch keeps what was computed (read only) |

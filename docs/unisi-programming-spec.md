@@ -68,7 +68,7 @@ Supported keys (from defaults in `unisi/utils.py`):
 | `upload_limit` | number | `100` | With `screens`: the largest file a client uploads, MB |
 | `web_client` | str/None | `None` | Root dir of a custom UNISI-protocol web client to serve at `/` instead of the bundled one (still reachable at `/default`) — see §18 |
 | `mcp` | bool | `False` | The agent API: `POST /mcp?session=<id>`, an MCP server for local AI agents (§23) |
-| `image` | str | `"icons/favicon-32x32.png"` | App icon |
+| `image` | str | `"icons/favicon-32x32.png"` | App icon. The web client draws the default one in the colours of its light or dark theme; a picture of your own stays as it is |
 | `session` | str/None | None | optional session/user id for debugging |
 | `persist` | bool | `False` | Persist every unit on every screen, globally |
 
