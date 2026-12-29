@@ -630,6 +630,8 @@ class User(ModulesMixin, UserPersistMixin):
             if config.screens and self.screens:
                 # the views of a session share the screen, not the menu; the id is what the client uploads files with.
                 vars(raw).update(menu=self.open_menu(), session=self.session)
+            if config.share and self.screens:
+                vars(raw)['call'] = self.session        # the people of the session can talk (call.py)
         else:
             match raw:
                 case None:

@@ -115,6 +115,8 @@ or a handler returning `True`/`Redesign`).
 - `admin` is `true` when the server has the admin panel (always, unless
   `admin = False` in `config.py`): a client then shows an **admin** button
   that sends `["admin"]` (4.3).
+- `call` is there when sessions are shared (`share = True` in `config.py`): the id of the session, whose people can
+  talk to each other (8).
 - `reload` is `false` on the very first connect, `true` on every screen
   object sent afterward as the result of an explicit screen switch (3.5).
 - A `Table` that's DB-backed (constructed with `id=`) does not inline all
@@ -494,3 +496,33 @@ them out (or reads them its own way) stays a correct client. The reference clien
 collapsing of blocks and its accordion (`select`, spec §6.1) are such a behavior: they are
 kept in the browser and nothing about them is sent to the server. So are its hints (`tooltip`,
 spec §11): when and where one is shown is the client's business.
+
+## 8. The Talk of the People in a Session (`/call`)
+
+```
+GET ws://<host>:<port>/call?session=<id>&browser=<id>
+```
+
+A connection of its own beside `/ws`, there with `share = True` only; `session` is `call` of the screen (3.1), and has
+to be a live one (403 otherwise). `browser` is any id that all the pages of one browser have in common: they are one person,
+who talks and hears in one of them. The sound does not go through the server: the browsers send it to each other (WebRTC).
+A client without the talk just does not open this connection.
+
+The server says who is there, at once and after each change:
+
+```json
+{"type": "people", "others": [{"id": "9f3c...", "live": true}], "active": true, "live": false,
+ "ice": [{"urls": "stun:stun.l.google.com:19302"}]}
+```
+
+- `others` — the other people of the session (ten at most, together with the one of this page), `live` — whose microphone is on.
+- `active` — this is the page in which its person hears; the other pages of that browser only show the number of the people.
+- `live` — the microphone of this page is on, as the server knows it. It is not any more when the same person has turned it
+  on in another page.
+- `ice` — `ice_servers` of `config.py`, for `RTCPeerConnection`.
+
+The page says `{"live": true}` when its microphone is on, `{"live": false}` when it is off; it becomes the `active` one with that.
+Everything else is a signal: `{"to": "<id>", ...}` comes to that page as `{"type": "signal", "from": "<id>", ...}`, and the
+server does not look into it. The bundled client makes a connection for each voice and each listener: who talks
+offers it to every one of `others` after the server has said that he is `live`, and closes it with his microphone. Its signals are
+`{"to", "out", "description"}` and `{"to", "out", "candidate"}`, `out` — whether the sender is the one who talks in this connection.

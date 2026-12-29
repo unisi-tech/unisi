@@ -11,6 +11,7 @@ from .db import db
 from .admin import AdminUser, ADMIN_PAGE, admin_enabled, is_admin_message, open_for
 from .sessions import client_id, open_session, session_registry
 from .mcp import handler as mcp_handler
+from .call import call_handler
 from .origin import refuse_foreign
 from .page import Page
 import traceback, json, secrets, string, os
@@ -539,7 +540,8 @@ def start(user_type = User, http_handlers = None):
     run_tests(User.init_user())
                         #http_handlers has to be the first argument
     agent = [web.post('/mcp', mcp_handler), web.get('/mcp', mcp_handler)] if config.mcp else []
-    server_handlers = http_handlers + agent + [web.get('/ws', websocket_handler),
+    call = [web.get('/call', call_handler)] if config.share else []
+    server_handlers = http_handlers + agent + call + [web.get('/ws', websocket_handler),
         web.get(f'/{config.upload_dir}{{tail:(/.*)?}}', uploaded_file),
         web.get('/{tail:.*}', static_serve), web.post('/', post_handler)] 
 

@@ -13,7 +13,7 @@ def obj2json(obj):
 if not os.path.exists(config.upload_dir):
     os.makedirs(config.upload_dir)
 
-comparator = Compare(rules = {'toolbar': '*'}).check
+comparator = Compare(rules = {'toolbar': '*', 'call': '*'}).check
 
 class Recorder:
     def __init__(self):

@@ -124,7 +124,8 @@ several of these.
 | `autotest` | `False` | `False` off · `True`/`'*'` run every fixture in `autotest/` · `[...]` a specific filename list — see §16 |
 | `logfile` | `None` | Log file path; `None` = console only |
 | `mirror` | `False` | New anonymous connections start as a reflection of the most recent user — see §12 |
-| `share` | `False` | Enables `?session=` reattachment — see §12 |
+| `share` | `False` | Enables `?session=` reattachment, and the people of one session can talk — see §12 |
+| `ice_servers` | Google's public STUN | STUN/TURN servers for that talk (spec §25); `[]` is enough in one local network |
 | `admin` | `None` | Password of the admin panel (page `/admin`, the **admin** button of the toolbar) — see the programming spec §22. `None`: no password, the panel is open to anyone; `False`: no panel |
 | `profile` | `0` | Log a warning if a handler takes longer than this many seconds |
 | `froze_time` | `None` | Log a warning if a session sits waiting longer than this many seconds. **Not `freeze_time`** — see the note below |
@@ -715,6 +716,8 @@ connection.
   handed to it (`ensure_screen`). A compile binds every block of the session to
   its compiler (`_capture_modules`), and what the app keeps in the user its
   blocks ran with (vidcreator: `user.video_gen`) a view has not.
+  Two or more people in the session get a button in the toolbar and talk by voice (`unisi/call.py`, `call.js` of uniqua,
+  spec §25): from browser to browser, the app does nothing for it.
 - **`mirror = True`** — every new anonymous connection starts as a reflection
   of the most recently connected user (`User.last_user`), but always on that
   user's *first* screen (`screens[0]`), not wherever that user currently is —

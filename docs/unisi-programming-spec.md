@@ -40,6 +40,7 @@ Supported keys (from defaults in `unisi/utils.py`):
 | `port` | int | `8000` | HTTP/WebSocket server port |
 | `host` | str/None | `None` | The interface the server listens on: `None` — all of them, `'localhost'` — this computer only |
 | `origins` | list[str] | `[]` | The sites whose pages may act in the app besides its own: `['https://app.example']`; `['*']` — any site. Needed behind a proxy that does not pass the name the app is opened by — see §24 |
+| `ice_servers` | list[dict] | Google's public STUN | With `share`: the servers by which the browsers of people who talk find each other (§25), as `RTCPeerConnection` takes them: `[{'urls': 'turn:turn.example:3478', 'username': 'u', 'credential': 'p'}]`. `[]` — none, enough in one local network |
 | `appname` | str | `"Unisi app"` | Default app header |
 | `upload_dir` | str | `"web"` | Upload/static exposed dir. An uploaded file does not replace one that is there: the second `photo.jpg` is `photo_2.jpg`, the handler gets the path. A document in it (html, svg, xml) opens with its scripts off: a user may have uploaded it. The pages of the app itself belong in a folder of `public_dirs` |
 | `hot_reload` | bool | `False` | Reload code changes: screens, blocks and any loaded app module — a changed module or block is unloaded together with everything importing it (transitively, incl. other blocks and screens: a block importing a changed block no longer keeps the old one), then the current screen reloads. In-place and atomic (temp file renamed over) saves both count. It works for the last connected page; in a shared session every view gets the new blocks together with the new screens (`reloader.show_reloaded`), every view showing that screen, or one the reload dropped as stale, opens it anew, and a closed page gives way to the view left in its session, or to the latest session that has a page. Module-level state of those modules is reset; `config.py` needs a restart |
@@ -1292,3 +1293,18 @@ The sources of an app are never served: HTTP gives the files of the web client, 
 **Pages of other sites.** A site the user has open in another tab can reach an app on his computer: it could read the screens and press the buttons in his name. Chrome asks the user first, Firefox (147) does not. So `/ws`, `/mcp` and an upload (`POST /`) answer 403 when the host name in the header `Origin` is not that of `Host` (or of `X-Forwarded-Host`); `localhost`, `127.0.0.1` and `::1` are one name, the port does not matter. A program that is no browser sends no `Origin` and is let in. This works without `screens` as well. Behind a proxy that passes neither of these headers the app refuses its own pages: the page does not get its screen, and the log says what to put into `origins` of `config.py`. Better let the proxy pass the name (`proxy_set_header Host $host;` in nginx). The check does not help against DNS rebinding, when the name of a foreign site leads to the address of the app: then both headers have that name. An app that must be safe from that has a password of its own, or a proxy that serves its name only.
 
 Outside UNISI: serve the app over HTTPS behind a reverse proxy, with the port of UNISI closed from outside, and limit the connections there (`limit_conn`, `limit_req` of nginx). `/mcp` takes local connections only, and behind a proxy on the same machine all of them are local: keep `mcp` off, or close `/mcp` in the proxy. And whoever can read the disk of the server reads the sources: the surest way is not to put there the screens strangers do not need.
+
+## 25. People in One Session Talk
+
+With `config.share` the toolbar shows a button with the number of the people as soon as two or more are connected to the session
+(ten at most; the pages of one browser are one person). Nothing is to be written in the app for it.
+
+- Whoever presses it is heard by all the others at once, on any screen. Their button blinks with a red outline, and they
+  press it to answer: the microphone is only ever turned on by its owner. Another press turns it off; Voice Mate, which would take
+  the talk for commands, stops when the microphone of the talk is turned on.
+- The sound goes from browser to browser (WebRTC), the server only introduces them, on a connection of its own (protocol §8): a slow
+  handler does not hold the talk up. It goes on when the page changes the screen, and stops when it goes to another session.
+- The microphone needs https or `localhost` (§2): a tunnel that gives an https address will do. A browser gives no
+  sound to a page in which nothing has been pressed yet: the voice is heard from the first click, and the page says so.
+- Browsers in different networks find each other by a STUN server (`ice_servers`). Behind some routers and mobile networks that is not
+  enough: the one who talks and the one who should hear are told so, and the app needs a TURN server, which passes the sound on.

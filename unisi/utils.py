@@ -87,6 +87,7 @@ set_defaults(config,  dict(
     db_path = None,
     host = None,      # the interface the server listens on: 'localhost' - this computer only; None - all of them
     origins = [],     # the sites whose pages may act here too, 'https://app.example'; ['*'] - all of them (origin.py)
+    ice_servers = [{'urls': 'stun:stun.l.google.com:19302'}],   # by them the browsers of a talk find each other (call.py)
     lang = 'en-US',
     public_dirs = [],
     screens = [],     # the names of the screens open to strangers; [] - all of them are open to anyone
