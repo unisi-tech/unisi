@@ -15,6 +15,7 @@ UNISI technology provides a unified system interface and advanced program functi
  - Integral autotesting
  - Protocol schema auto validation
  - Shared sessions
+ - Collaborative voice
  - Monitoring and profiling
  - Database interactions
  - LLM-RAG interactions
@@ -545,7 +546,7 @@ print(isinstance(user, Hello_user))
 
 #### Shared sessions
 Two config.py switches change how a *new* connection relates to existing ones — both default to `False`, so by default every connection is fully independent:
-- `share = True` — a client that reconnects with the same `?session=` query parameter (or a `Proxy(session=...)`, see Unified Remote API below) joins the *same* session as an additional live view. All views of a shared session stay in sync in real time and each keeps whatever screen it is currently on. When two or more people are in it, a button in the toolbar lets them talk to each other by voice, from browser to browser (over https or at localhost; see the specification, §25).
+- `share = True` — a client that reconnects with the same `?session=` query parameter (or a `Proxy(session=...)`, see Unified Remote API below) joins the *same* session as an additional live view. All views of a shared session stay in sync in real time and each keeps whatever screen it is currently on. **Collaborative voice:** when two or more people are in it, a button in the toolbar lets them talk to each other by voice, from browser to browser (over https or at localhost; see the specification, §25).
 - `mirror = True` — every new anonymous connection starts as a live reflection of the most recently connected user, always on that user's first/home screen rather than wherever that user currently is. Useful for a kiosk or public display.
 
 ### Unified Remote API

@@ -1294,7 +1294,7 @@ The sources of an app are never served: HTTP gives the files of the web client, 
 
 Outside UNISI: serve the app over HTTPS behind a reverse proxy, with the port of UNISI closed from outside, and limit the connections there (`limit_conn`, `limit_req` of nginx). `/mcp` takes local connections only, and behind a proxy on the same machine all of them are local: keep `mcp` off, or close `/mcp` in the proxy. And whoever can read the disk of the server reads the sources: the surest way is not to put there the screens strangers do not need.
 
-## 25. People in One Session Talk
+## 25. Collaborative Voice: People in One Session Talk
 
 With `config.share` the toolbar shows a button with the number of the people as soon as two or more are connected to the session
 (ten at most; the pages of one browser are one person). Nothing is to be written in the app for it.
